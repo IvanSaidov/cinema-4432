@@ -15,9 +15,13 @@ add_compile_options(
     -Wpedantic
 )
 
+# Apache CGI health check
+
 add_executable(health.cgi
     src/health.cpp
 )
+
+# HTTP module
 
 add_library(cinema_http STATIC
     src/http/request.cpp
@@ -27,17 +31,50 @@ target_include_directories(cinema_http PUBLIC
     include
 )
 
+# Database infrastructure
+
+add_library(cinema_database STATIC
+    src/infrastructure/database.cpp
+)
+
+target_include_directories(cinema_database PUBLIC
+    include
+)
+
+target_link_libraries(cinema_database PUBLIC
+    PostgreSQL::PostgreSQL
+)
+
+# Main CGI application
+
 add_executable(cinema.cgi
     src/main.cpp
 )
 
 target_link_libraries(cinema.cgi PRIVATE
     cinema_http
+    cinema_database
     nlohmann_json::nlohmann_json
 )
 
+# Database health check
+
+add_executable(db-health.cgi
+    src/db_health.cpp
+)
+
+target_link_libraries(db-health.cgi PRIVATE
+    cinema_database
+    nlohmann_json::nlohmann_json
+)
+
+# Deployment
+
 install(
-    TARGETS health.cgi cinema.cgi
+    TARGETS
+        health.cgi
+        cinema.cgi
+        db-health.cgi
     RUNTIME DESTINATION .
 )
 
