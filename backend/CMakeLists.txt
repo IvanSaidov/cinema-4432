@@ -35,6 +35,7 @@ target_include_directories(cinema_http PUBLIC
 
 add_library(cinema_database STATIC
     src/infrastructure/database.cpp
+    src/infrastructure/catalog_repository.cpp
 )
 
 target_include_directories(cinema_database PUBLIC
@@ -43,6 +44,7 @@ target_include_directories(cinema_database PUBLIC
 
 target_link_libraries(cinema_database PUBLIC
     PostgreSQL::PostgreSQL
+    nlohmann_json::nlohmann_json
 )
 
 # Main CGI application

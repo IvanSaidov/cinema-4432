@@ -2,15 +2,22 @@
 #include <nlohmann/json.hpp>
 
 #include "http/request.hpp"
+#include "infrastructure/database.hpp"
+#include "infrastructure/catalog_repository.hpp"
 
 using json = nlohmann::json;
 
-void sendJson(int status, const json& body) {
+void sendJson(
+    int status,
+    const json& body,
+    const std::string& allow = "GET, POST"
+) {
     const char* reason;
 
     switch (status) {
         case 200: reason = "OK"; break;
         case 400: reason = "Bad Request"; break;
+        case 404: reason = "Not Found"; break;
         case 405: reason = "Method Not Allowed"; break;
         case 413: reason = "Content Too Large"; break;
         case 414: reason = "URI Too Long"; break;
@@ -18,12 +25,16 @@ void sendJson(int status, const json& body) {
         default: reason = "Internal Server Error"; break;
     }
 
-    std::cout << "Status: " << status << " " << reason << "\r\n";
-    std::cout << "Content-Type: application/json; charset=UTF-8\r\n";
-    std::cout << "Cache-Control: no-store\r\n";
+    std::cout << "Status: "
+              << status << " " << reason << "\r\n";
+
+    std::cout
+        << "Content-Type: application/json; "
+           "charset=UTF-8\r\n"
+        << "Cache-Control: no-store\r\n";
 
     if (status == 405) {
-        std::cout << "Allow: GET, POST\r\n";
+        std::cout << "Allow: " << allow << "\r\n";
     }
 
     std::cout << "\r\n";
@@ -31,27 +42,99 @@ void sendJson(int status, const json& body) {
 }
 
 int main() {
+    std::string allowedMethods = "GET, POST";
+
     try {
         auto request = http::Request::read();
 
-        int sessionId = request.requirePositiveInt("session_id");
-        int seatId = request.requirePositiveInt("seat_id");
+        auto actionIt = request.params.find("action");
+
+        std::string action =
+            actionIt == request.params.end()
+                ? "validate"
+                : actionIt->second;
+
+        // Request validation
+
+        if (action == "validate") {
+            int sessionId =
+                request.requirePositiveInt("session_id");
+
+            int seatId =
+                request.requirePositiveInt("seat_id");
+
+            sendJson(200, {
+                {"success", true},
+                {"method", request.method},
+                {"message", "Параметры успешно проверены"},
+                {"data", {
+                    {"session_id", sessionId},
+                    {"seat_id", seatId}
+                }}
+            });
+
+            return 0;
+        }
+
+        // Catalog operations
+
+        if (action != "movies" &&
+            action != "sessions" &&
+            action != "seats") {
+            throw http::RequestError(
+                404, "Unknown action"
+            );
+        }
+
+        allowedMethods = "GET";
+
+        if (request.method != "GET") {
+            throw http::RequestError(
+                405, "Method not allowed"
+            );
+        }
+
+        int sessionId = 0;
+
+        if (action == "seats") {
+            sessionId =
+                request.requirePositiveInt("session_id");
+        }
+
+        infrastructure::Database database;
+
+        infrastructure::CatalogRepository catalog(database);
+
+        json data;
+
+        if (action == "movies") {
+            data = catalog.getMovies();
+
+        } else if (action == "sessions") {
+            data = catalog.getSessions();
+
+        } else if (action == "seats") {
+            data = catalog.getSeats(sessionId);
+
+            if (data.is_null()) {
+                throw http::RequestError(
+                    404, "Session not found"
+                );
+            }
+        }
 
         sendJson(200, {
             {"success", true},
-            {"method", request.method},
-            {"message", "Параметры успешно проверены"},
-            {"data", {
-                {"session_id", sessionId},
-                {"seat_id", seatId}
-            }}
+            {"action", action},
+            {"count", data.size()},
+            {"data", data}
         });
 
     } catch (const http::RequestError& error) {
         sendJson(error.status, {
             {"success", false},
             {"error", error.what()}
-        });
+        }, allowedMethods);
 
     } catch (const std::exception& error) {
         std::cerr << error.what() << "\n";
