@@ -17,3 +17,9 @@ Redmine 6.1.5 установлен вручную в Ubuntu на VirtualBox.
 Руководитель проекта — Усенков С.Д.
 Описание проекта: [docs/project.md](docs/project.md).
 Учебный исходный файл: [src/project.py](src/project.py).
+
+
+## Каталог и релиз
+
+- [Каталог](src/catalog.py)
+- [Заметки о релизе](docs/release.md)
