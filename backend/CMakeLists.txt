@@ -105,3 +105,45 @@ add_test(
     NAME catalog_unit_test
     COMMAND catalog_test
 )
+
+find_package(Threads REQUIRED)
+
+target_sources(
+    cinema_memory PRIVATE
+    src/infrastructure/memory/in_memory_booking_repository.cpp
+)
+
+target_link_libraries(
+    cinema_memory PUBLIC
+    Threads::Threads
+)
+
+add_executable(
+    booking_test
+    tests/unit/booking_test.cpp
+)
+
+target_link_libraries(
+    booking_test PRIVATE
+    cinema_memory
+)
+
+add_test(
+    NAME booking_unit_test
+    COMMAND booking_test
+)
+
+add_executable(
+    booking_request_test
+    tests/unit/booking_request_test.cpp
+)
+
+target_link_libraries(
+    booking_request_test PRIVATE
+    cinema_http
+)
+
+add_test(
+    NAME booking_request_unit_test
+    COMMAND booking_request_test
+)
