@@ -332,3 +332,13 @@ target_sources(
     cinema.cgi PRIVATE
     src/http/checkout_actions.cpp
 )
+
+add_executable(
+    order_serializer_test
+    tests/unit/order_serializer_test.cpp
+)
+
+target_include_directories(order_serializer_test PRIVATE include)
+target_link_libraries(order_serializer_test PRIVATE nlohmann_json::nlohmann_json)
+
+add_test(NAME order_serializer_unit_test COMMAND order_serializer_test)

@@ -246,74 +246,12 @@ nlohmann::json PostgresAdminRepository::getReports(
 ) {
     return readJson(database_.query(
         R"SQL(
-            WITH report AS MATERIALIZED (
-                SELECT
-                    s.id AS session_id,
-                    f.title AS film_title,
-                    h.name AS hall_name,
-                    s.starts_at,
-                    r.capacity,
-                    r.reserved,
-                    r.sold,
-                    r.capacity - r.reserved - r.sold
-                        AS available,
-                    (r.collected * 100)::bigint
-                        AS collected,
-                    (r.refunded * 100)::bigint
-                        AS refunded
-                FROM cinema_dev.sessions s
-                JOIN cinema_dev.films f
-                    ON f.id = s.film_id
-                JOIN cinema_dev.halls h
-                    ON h.id = s.hall_id
-                CROSS JOIN LATERAL
-                    cinema.session_sales(
-                        $1::integer,
-                        s.id
-                    ) r
-                WHERE
-                    (s.starts_at AT TIME ZONE
-                        'Europe/Moscow')::date
-                        BETWEEN $2::date AND $3::date
-                    AND (
-                        NULLIF($4, '') IS NULL
-                        OR s.hall_id =
-                            NULLIF($4, '')::integer
-                    )
-            )
-            SELECT jsonb_build_object(
-                'summary', jsonb_build_object(
-                    'session_count', count(*),
-                    'capacity', COALESCE(sum(capacity), 0),
-                    'reserved_seats', COALESCE(sum(reserved), 0),
-                    'sold_seats', COALESCE(sum(sold), 0),
-                    'available', COALESCE(sum(available), 0),
-                    'sales_amount', COALESCE(sum(collected), 0),
-                    'refund_amount', COALESCE(sum(refunded), 0),
-                    'net_revenue',
-                        COALESCE(sum(collected - refunded), 0),
-                    'occupancy_percent',
-                        COALESCE(
-                            round(
-                                100.0 * sum(sold) /
-                                NULLIF(sum(capacity), 0),
-                                2
-                            ),
-                            0
-                        )
-                ),
-                'sessions', COALESCE(
-                    jsonb_agg(
-                        to_jsonb(report) ||
-                        jsonb_build_object(
-                            'revenue', collected - refunded
-                        )
-                        ORDER BY starts_at, session_id
-                    ),
-                    '[]'::jsonb
-                )
-            )
-            FROM report
+            SELECT cinema.get_reports(
+                $1::integer,
+                $2::date,
+                $3::date,
+                NULLIF($4, '')::integer
+            )::text
         )SQL",
         {
             std::to_string(actorId_),

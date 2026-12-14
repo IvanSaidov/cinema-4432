@@ -80,10 +80,10 @@ std::string price(const Request& request) {
 }
 
 std::string startsAt(const Request& request) {
-    auto value = field(request, "starts_at", 25);
+    auto value = field(request, "starts_at", 32);
 
     static const std::regex pattern(
-        R"(^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$)"
+        R"(^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$)"
     );
 
     if (!std::regex_match(value, pattern)) {

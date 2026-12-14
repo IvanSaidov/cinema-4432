@@ -1,511 +1,156 @@
 # Cinema Backend — HTTP API
 
-## 1. General information
+ЛР №3, группа 4432, вариант 20. Рабочий endpoint: `/cgi-bin/cinema.cgi`. Контракт для режима CGI, не для автономного `?demo=1`.
 
-Endpoint:
+## 1. Протокол и безопасность
 
-/cgi-bin/cinema.cgi
+- GET: параметры в query string; POST: `Content-Type: application/x-www-form-urlencoded`, параметры в теле. `action` обязателен для всех прикладных операций. Максимальный размер тела/строки — 8192 байта.
+- Ответ: `application/json; charset=UTF-8`, `Cache-Control: no-store`. При успехе `{"success":true,"action":"...","data":...}`. Каталог дополнительно возвращает `count`. `validate` — специальный учебный ответ.
+- Все защищённые операции используют сессионную cookie `cinema_session`, устанавливаемую сервером при login: `HttpOnly`, `SameSite=Strict`, `Secure` на HTTPS, `Path=/cgi-bin/`, срок 8 часов. Токены и пароли не хранить в localStorage/sessionStorage. Роль и идентификатор действующего пользователя определяются сервером, а не формой.
+- Для защищённых POST требуется точное совпадение заголовка Origin с `CINEMA_ORIGIN` Apache. Стенд: `https://cinema-pm.tail9b94f9.ts.net:8443`. Все операции на одном origin; прямого доступа браузера к PostgreSQL нет.
+- Денежные значения в заказах, билетах, оплате, возврате и сводке отчёта — целые копейки. Исключения: `sessions.base_price` — десятичная строка в рублях, `base_price` в административных запросах — десятичное значение в рублях. UUID заказа, билета и попытки оплаты передаются строкой; ID каталога/пользователя — положительные целые. ID платежа и возврата в checkout-ответах — строки.
+- Время: ISO 8601 с часовым поясом (UTC либо явное смещение); допускается дробная часть секунд до 6 знаков при создании/изменении сеанса в подготовленном backend. Для отчёта даты включительно по Москве. Таймер резерва рассчитывается по `expires_at` сервера.
 
-Supported methods:
+## 2. Состояние интеграции
 
-- GET
-- POST
+В опубликованном backend имеются CGI-обработчики всех действий из таблиц ниже. `orders`, `delete_film`, `delete_session`, `find_customer` и новая реализация `reports` требуют новых SQL-функций DBA, которые ещё не подтверждены на стенде. Существующий развёрнутый CGI и финальный собранный бинарник могут различаться. Установка финального бинарника допускается после миграций, preflight и тестов. Прикладная оплата и возврат — серверная учебная симуляция, не реальный эквайринг.
 
-POST Content-Type:
+## 3. Операции
 
-application/x-www-form-urlencoded
+| Метод | Action | Параметры кроме action | Прикладная роль | `data` |
+|---|---|---|---|---|
+| GET | movies | — | любой | массив фильмов |
+| GET | sessions | — | любой | массив сеансов |
+| GET | seats | session_id | любой | массив мест |
+| GET/POST | validate | session_id, seat_id | любой | проверенные параметры; не бронь |
+| POST | register | email, password, name | гость (публичная операция) | `{id,name,role}`, 201; без входа |
+| POST | login | email, password | любой | `{id,name,role}`, Set-Cookie |
+| GET | me | — | авторизованный | `{id,name,role}` |
+| POST | logout | — | любой | `{logged_out:true}`, очистка cookie |
+| POST | reserve | session_id, seat_ids (через запятую), customer_id (только кассир) | customer, cashier | резерв, 201 |
+| GET | order | order_id | владелец, cashier, admin | актуальный заказ |
+| GET | orders | — | customer, cashier | массив заказов |
+| POST | pay | order_id, attempt_id | customer, cashier | результат платежа и билеты |
+| POST | cancel | order_id | customer, cashier | `{id,status:"cancelled"}` |
+| POST | refund | ticket_id | customer, cashier | результат возврата |
+| POST | compensate_payment | order_id, attempt_id | cashier | результат компенсации unapplied |
+| POST | validate_ticket | ticket_id, session_id | controller | погашенный билет и сведения о месте |
+| GET | find_customer | email | cashier | `{id,name,email}` или 404 |
+| GET | halls | — | admin | `[{id,name}, ...]` |
+| GET | hall_seats | hall_id | admin | `[{id,hall_id,row_number,seat_number}, ...]` |
+| POST | save_film | id (необязательно), title, genre, duration_minutes, age_rating | admin | `{id}` |
+| POST | delete_film | film_id | admin | `{id}` |
+| POST | save_hall | id (необязательно), name | admin | `{id}` |
+| POST | add_seat | hall_id, row_number, seat_number | admin | `{id}` |
+| POST | create_session | film_id, hall_id, starts_at, base_price | admin | `{id}` |
+| POST | move_session | session_id, starts_at, base_price | admin | `{id}` |
+| POST | delete_session | session_id | admin | `{id}` |
+| GET | reports | date_from, date_to, hall_id (необязательно) | admin | `{summary:{...}}` |
 
-Response Content-Type:
+Не передавать пустые необязательные параметры `id`, `hall_id`, `customer_id`: их отсутствие и пустая строка различаются. Для кассира при оформлении от имени клиента передавать найденный ID покупателя. Доступ проверяется повторно в SQL-функциях; недоступный заказ не раскрывается по UUID. Регистрируемые пользователи имеют только роль customer. Пароль 8–1024 байт UTF-8; email до 254 байт, имя до 200 байт.
 
-application/json; charset=UTF-8
+## 4. Каталог
 
-The action parameter identifies the operation.
+Примеры `data`:
 
-## 2. Implementation status
+```json
+[{"id":1,"title":"Интерстеллар","genre":"Фантастика","duration_minutes":169,"age_rating":12}]
+```
 
-Available in the deployed CGI:
+```json
+[{"id":1,"film_id":1,"film_title":"Интерстеллар","hall_id":1,"hall_name":"Зал №1","starts_at":"2027-01-01T18:00:00Z","base_price":"550.00","available_seats":10,"total_seats":12}]
+```
 
-- movies
-- sessions
-- seats
-- validate
+```json
+[{"id":4,"row_number":1,"seat_number":4,"status":"available"}]
+```
 
-Implemented and tested in InMemory storage,
-but not yet connected to CGI:
+Статусы места: `available`, `reserved`, `sold`. Просроченный резерв отображается как свободный. Пустая схема существующего сеанса — пустой массив, неизвестный сеанс — 404. `validate` проверяет формат двух положительных чисел и не создаёт заказ.
 
-- reserve
-- pay
-- cancel
-- refund
-- validate_ticket
+## 5. Резерв и история заказов
 
-Planned:
+`POST action=reserve&session_id=1&seat_ids=4,5` — одна атомарная транзакция, 201. При конфликте хотя бы одного места отклоняется вся заявка. Резерв не дольше 15 минут и не позже начала сеанса. Сумма определяется сервером.
 
-- order
-- admin operations
-- reports
+```json
+{"id":"41d9deae-1261-42b0-872a-7f9622799df4","session_id":1,"status":"reserved","total_amount":110000,"created_at":"2026-12-14T18:00:00Z","expires_at":"2026-12-14T18:15:00Z","items":[{"seat_id":4,"price":55000},{"seat_id":5,"price":55000}]}
+```
 
-The following contracts for new operations
-are preliminary integration specifications.
-
-## 3. Movie catalog
-
-GET /cgi-bin/cinema.cgi?action=movies
-
-Response:
+`GET order` возвращает объект в следующем формате (пример оплаченного заказа из одного билета):
 
 ```json
 {
-    "success": true,
-    "action": "movies",
-    "count": 1,
-    "data": [
-        {
-            "id": 1,
-            "title": "Интерстеллар",
-            "genre": "Фантастика",
-            "duration_minutes": 169,
-            "age_rating": 12
-        }
-    ]
+  "id":"41d9deae-1261-42b0-872a-7f9622799df4",
+  "customer_id":1,"session_id":1,"status":"paid","total_amount":55000,
+  "created_at":"2026-12-14T18:00:00+00:00","expires_at":"2026-12-14T18:15:00+00:00",
+  "paid_payment_id":5,
+  "items":[{"seat_id":4,"price":55000,"status":"sold"}],
+  "tickets":[{"id":"a9f82d99-c746-4cc7-98dc-8d3e2acc7ea1","order_id":"41d9deae-1261-42b0-872a-7f9622799df4","session_id":1,"seat_id":4,"price":55000,"status":"issued","issued_at":"2026-12-14T18:02:21+00:00","used_at":null,"refund_pending":false}]
 }
 ```
 
-## 4. Sessions
+`GET orders` возвращает массив таких же объектов (пустой массив при отсутствии заказов), от новых к старым; покупатель видит свои, кассир все. Список загружается с сервера после авторизации и при открытии истории; после logout локальный список очищается. Для отображения ряда/номера в позициях использовать каталог `seats`. Отсутствие `row_number` в позиции само по себе не ошибка. Статусы заказа: `reserved`, `paid`, `cancelled`, `expired`, `partially_refunded`, `refunded`. Статусы позиций: `held`, `sold`, `released`. Статусы билета: `issued`, `used`, `cancelled`.
 
-GET /cgi-bin/cinema.cgi?action=sessions
+## 6. Платёж и возврат
 
-Response:
+`pay`: `attempt_id` — UUID, сохраняется при повторе того же запроса после обрыва связи. Новый UUID создаётся после явного отказа. Клиент не передаёт сумму, статус или признак успешности оплаты. `data` содержит:
 
 ```json
-{
-    "success": true,
-    "action": "sessions",
-    "count": 1,
-    "data": [
-        {
-            "id": 1,
-            "film_id": 1,
-            "film_title": "Интерстеллар",
-            "hall_id": 1,
-            "hall_name": "Зал №1",
-            "starts_at": "2027-01-01T18:00:00Z",
-            "base_price": "550.00",
-            "available_seats": 10,
-            "total_seats": 12
-        }
-    ]
-}
+{"order_id":"41d9deae-1261-42b0-872a-7f9622799df4","order_status":"paid","payment":{"id":"5","status":"succeeded","amount":55000,"paid_at":"2026-12-14T18:02:21+00:00","compensation_status":null},"tickets":[{"id":"a9f82d99-c746-4cc7-98dc-8d3e2acc7ea1","order_id":"41d9deae-1261-42b0-872a-7f9622799df4","session_id":1,"seat_id":4,"price":55000,"status":"issued","issued_at":"2026-12-14T18:02:21+00:00","used_at":null,"refund_pending":false}]}
 ```
 
-## 5. Seat map
+`payment.status`: `succeeded` (выпуск билетов), `failed` (действующий резерв сохраняется, `tickets:[]`), `unapplied` (подтверждённое, но неприменённое списание, `tickets:[]`, требуется компенсация). `success:true` — запрос обработан, не гарантирует успех платежа. Повтор с тем же ключом не создаёт новые платежи и билеты. Если после первоначального ответа заказ уже изменился (возврат/погашение), ответ повторной оплаты содержит актуальные состояния; UI должен обновить заказ через `order`, а не ожидать неизменный снимок. В учебной среде отказ моделируется переменной `CINEMA_DEMO_PAYMENT_RESULT=failed` на стороне процесса CGI; не включать этот режим на общем стенде для всех пользователей. `compensate_payment` доступна кассиру по исходному `order_id` и `attempt_id`. Реального списания средств нет.
 
-GET /cgi-bin/cinema.cgi?action=seats&session_id=1
-
-Response:
+`cancel`: `{id,status:"cancelled"}`, освобождает все места неоплаченного резерва. `refund`: пример `data`:
 
 ```json
-{
-    "success": true,
-    "action": "seats",
-    "count": 3,
-    "data": [
-        {
-            "id": 1,
-            "row_number": 1,
-            "seat_number": 1,
-            "status": "available"
-        },
-        {
-            "id": 2,
-            "row_number": 1,
-            "seat_number": 2,
-            "status": "reserved"
-        },
-        {
-            "id": 3,
-            "row_number": 1,
-            "seat_number": 3,
-            "status": "sold"
-        }
-    ]
-}
+{"refund_id":"7","ticket_id":"a9f82d99-c746-4cc7-98dc-8d3e2acc7ea1","order_id":"41d9deae-1261-42b0-872a-7f9622799df4","payment_id":"5","amount":55000,"status":"succeeded","ticket_status":"cancelled","order_status":"refunded","refunded_at":"2026-12-14T18:03:21+00:00"}
 ```
 
-Possible seat statuses:
+При возврате части билетов статус `partially_refunded`; последнего — `refunded`. Возвращённое место освобождается. Использованный билет возврату не подлежит. Новая заявка после начала сеанса запрещена. Компенсация неприменённой оплаты отличается от возврата билета: `ticket_id` может быть NULL.
 
-- available
-- reserved
-- sold
+## 7. Контроль прохода
 
-## 6. Input validation
-
-POST parameters:
-
-action=validate&session_id=1&seat_id=4
-
-This operation validates parameter formats only.
-It does not create an order or reserve a seat.
-
-## 7. Reservation
-
-POST parameters:
-
-action=reserve&session_id=1&seat_ids=4,5
-
-All selected seats must be submitted in one request.
-
-Response HTTP 201:
+`POST validate_ticket` принимает UUID билета и ID выбранного сеанса; успешный запрос одновременно погашает билет. QR-код содержит только UUID. Успешный `data`:
 
 ```json
-{
-    "success": true,
-    "action": "reserve",
-    "data": {
-        "id": "order-id",
-        "session_id": 1,
-        "status": "reserved",
-        "total_amount": 110000,
-        "created_at": "2027-01-01T15:00:00Z",
-        "expires_at": "2027-01-01T15:15:00Z",
-        "items": [
-            {
-                "seat_id": 4,
-                "price": 55000
-            },
-            {
-                "seat_id": 5,
-                "price": 55000
-            }
-        ]
-    }
-}
+{"id":"a9f82d99-c746-4cc7-98dc-8d3e2acc7ea1","order_id":"41d9deae-1261-42b0-872a-7f9622799df4","session_id":1,"seat_id":4,"price":55000,"status":"used","issued_at":"2026-12-14T18:02:21Z","used_at":"2026-12-14T18:04:21Z","row_number":1,"seat_number":4,"hall_name":"Зал №1","film_title":"Интерстеллар"}
 ```
 
-Reservation is atomic.
+UI показывает фильм, зал, ряд, место; идентификаторы сохраняются для проверки соответствия запроса. Для уже использованного, аннулированного, ожидающего возврата или относящегося к другому сеансу билета проход запрещён. Текущее SQL-правило не задаёт отдельное временное окно допуска; не заявлять его реализацию.
 
-If any selected seat is unavailable,
-the entire operation is rejected.
+## 8. Административные операции
 
-Reservation duration: 15 minutes.
+`save_*` без `id` создаёт объект, с `id` обновляет. `duration_minutes` положительное целое, `age_rating` из 0/6/12/16/18. `base_price` положительная десятичная строка (до двух знаков после точки). `starts_at` — например `2026-12-17T18:00:00+03:00` или `2026-12-17T15:00:00.000Z`. Пересекающиеся сеансы одного зала запрещены. Схема зала заполняется до создания сеанса; изменение существующей схемы регулируется ограничениями DBA. Сеанс с заказами/начавшийся сеанс нельзя переносить или удалять. Физическое удаление фильма не должно разрушать историю заказов; запрет или архивирование согласуется с DBA. Новый контракт `delete_film`/`delete_session` предполагает возвращаемый ID и 409 `OBJECT_IN_USE` при запрещённом удалении.
 
-## 8. Payment
+## 9. Отчётность (целевой SQL-контракт)
 
-POST parameters:
-
-action=pay&order_id=order-id&attempt_id=attempt-id
-
-The attempt identifier must remain unchanged
-when retrying the same payment request.
-
-The server determines the payment amount.
-
-The payment result must come from the server-side
-payment adapter, not from the browser.
-
-For the laboratory project, a simulated payment
-adapter is planned.
-
-Successful payment response:
+`GET reports&date_from=2026-12-01&date_to=2026-12-31`, необязательный `hall_id`. `data.summary`:
 
 ```json
-{
-    "success": true,
-    "action": "pay",
-    "data": {
-        "order_id": "order-id",
-        "order_status": "paid",
-        "payment": {
-            "id": "payment-id",
-            "amount": 110000,
-            "status": "succeeded"
-        },
-        "tickets": [
-            {
-                "id": "ticket-1",
-                "order_id": "order-id",
-                "session_id": 1,
-                "seat_id": 4,
-                "price": 55000,
-                "status": "issued",
-                "issued_at": "2027-01-01T15:02:00Z",
-                "used_at": null
-            },
-            {
-                "id": "ticket-2",
-                "order_id": "order-id",
-                "session_id": 1,
-                "seat_id": 5,
-                "price": 55000,
-                "status": "issued",
-                "issued_at": "2027-01-01T15:02:00Z",
-                "used_at": null
-            }
-        ]
-    }
-}
+{"session_count":2,"capacity":24,"sold_seats":1,"reserved_seats":0,"sales_amount":110000,"refund_amount":55000,"net_revenue":55000,"occupancy_percent":4.17}
 ```
 
-Failed payment response:
+Суммы — копейки; `net_revenue = sales_amount - refund_amount` (может быть отрицательным); `sold_seats + reserved_seats <= capacity`; процент 0–100, при нулевой вместимости 0. Продажи по дате применённой оплаты, возвраты по дате подтверждённого возврата билета, вместимость/занятость по дате сеанса; обе даты периода включены по Москве. Компенсации unapplied не входят в продажи/возвраты билетов. Финальный обработчик ожидает `cinema.get_reports` с этим форматом. Прежняя версия считала все показатели по дате сеанса; подмены новой семантики старой в финальном CGI нет. Дополнительные поля допустимы, обязательная сводка сохраняется.
+
+## 10. Ошибки
 
 ```json
-{
-    "success": true,
-    "action": "pay",
-    "data": {
-        "order_id": "order-id",
-        "order_status": "reserved",
-        "payment": {
-            "id": "payment-id",
-            "amount": 110000,
-            "status": "failed"
-        },
-        "tickets": []
-    }
-}
+{"success":false,"code":"TICKET_CANCELLED","error":"Ticket cancelled"}
 ```
 
-A failed payment preserves the active reservation.
-It does not issue tickets.
-
-The success field indicates that the API operation
-was processed. The frontend must also inspect
-payment.status.
-
-## 9. Order cancellation
-
-POST parameters:
-
-action=cancel&order_id=order-id
-
-Response:
-
-```json
-{
-    "success": true,
-    "action": "cancel",
-    "data": {
-        "id": "order-id",
-        "status": "cancelled"
-    }
-}
-```
-
-Only active unpaid reservations can be cancelled.
-
-Cancellation releases all reserved seats.
-
-Repeated cancellation is idempotent.
-
-## 10. Ticket refund
-
-POST parameters:
-
-action=refund&ticket_id=ticket-1
-
-Response:
-
-```json
-{
-    "success": true,
-    "action": "refund",
-    "data": {
-        "refund_id": "refund-id",
-        "ticket_id": "ticket-1",
-        "order_id": "order-id",
-        "amount": 55000,
-        "ticket_status": "cancelled",
-        "order_status": "paid"
-    }
-}
-```
-
-Refunded tickets cannot be used.
-
-Refund releases only the corresponding seat.
-
-An order remains paid after a partial refund.
-
-After all tickets have been refunded,
-the order becomes refunded.
-
-Used tickets cannot be refunded.
-
-Refunds after the session starts are currently
-prohibited by the preliminary business rules.
-
-## 11. Ticket validation
-
-POST parameters:
-
-action=validate_ticket&ticket_id=ticket-1
-
-Response:
-
-```json
-{
-    "success": true,
-    "action": "validate_ticket",
-    "data": {
-        "id": "ticket-1",
-        "order_id": "order-id",
-        "session_id": 1,
-        "seat_id": 4,
-        "status": "used",
-        "used_at": "2027-01-01T17:50:00Z"
-    }
-}
-```
-
-This operation marks a ticket as used.
-
-Repeated admission is prohibited.
-
-Cancelled tickets cannot be used.
-
-## 12. Order retrieval
-
-Planned endpoint:
-
-GET /cgi-bin/cinema.cgi?action=order&order_id=order-id
-
-Must return the current order state and
-the current states of its tickets.
-
-Required for restoring the order page
-after a browser refresh.
-
-The final response contract is pending.
-
-## 13. Order statuses
-
-- reserved
-- paid
-- cancelled
-- expired
-- refunded
-
-## 14. Payment statuses
-
-- succeeded
-- failed
-
-## 15. Ticket statuses
-
-- issued
-- used
-- cancelled
-
-## 16. Money
-
-New order, payment, ticket and refund endpoints
-use integer monetary values in kopecks.
-
-Examples:
-
-55000 = 550.00 RUB
-
-110000 = 1100.00 RUB
-
-The existing sessions endpoint preserves
-base_price as a decimal string for compatibility.
-
-## 17. Date and time
-
-Date and time values are represented
-as ISO 8601 strings in UTC.
-
-Example:
-
-2027-01-01T18:00:00Z
-
-The frontend is responsible for local formatting.
-
-Reservation countdown must be calculated
-using expires_at returned by the server.
-
-The server remains authoritative.
-
-## 18. Error responses
-
-New operations will return structured errors:
-
-```json
-{
-    "success": false,
-    "code": "SEAT_UNAVAILABLE",
-    "error": "Selected seat is unavailable"
-}
-```
-
-Planned HTTP statuses:
-
-- 200 OK
-- 201 Created
-- 400 Bad Request
-- 401 Unauthorized
-- 403 Forbidden
-- 404 Not Found
-- 405 Method Not Allowed
-- 409 Conflict
-- 413 Content Too Large
-- 414 URI Too Long
-- 415 Unsupported Media Type
-- 500 Internal Server Error
-- 503 Service Unavailable
-
-Planned error codes:
-
-- INVALID_PARAMETER
-- DUPLICATE_SEAT
-- SESSION_NOT_FOUND
-- SESSION_ALREADY_STARTED
-- SEAT_NOT_FOUND
-- SEAT_UNAVAILABLE
-- ORDER_NOT_FOUND
-- ORDER_ALREADY_PAID
-- ORDER_CANCELLED
-- RESERVATION_EXPIRED
-- AMOUNT_MISMATCH
-- PAYMENT_CONFLICT
-- TICKET_NOT_FOUND
-- TICKET_ALREADY_USED
-- TICKET_CANCELLED
-- UNAUTHORIZED
-- FORBIDDEN
-- INTERNAL_ERROR
-
-Existing endpoints may return only success
-and error without a separate code field.
-
-Frontend must display understandable
-localized error messages.
-
-## 19. Security
-
-Administrative operations and ticket validation
-must require appropriate permissions.
-
-Customer operations must verify ownership
-or authorized access to the order and tickets.
-
-Authentication and authorization mechanisms
-are pending integration.
-
-Identifiers alone are not authorization credentials.
-
-The frontend must never access PostgreSQL directly.
-
-The frontend must not determine payment amounts
-or confirm successful payments.
-
-## 20. Integration notes
-
-Frontend developers may use the proposed JSON
-responses as mock data.
-
-Mock operations must not be presented
-as real bookings or payments.
-
-All changes to the HTTP contract should be
-coordinated between frontend and backend developers.
+| HTTP | Коды (основные) |
+|---|---|
+| 400 | INVALID_PARAMETER, DUPLICATE_SEAT |
+| 401 | UNAUTHORIZED, INVALID_CREDENTIALS |
+| 403 | FORBIDDEN (в т.ч. Origin/роль) |
+| 404 | ORDER_NOT_FOUND, SESSION_NOT_FOUND, SEAT_NOT_FOUND, TICKET_NOT_FOUND, CUSTOMER_NOT_FOUND, OBJECT_NOT_FOUND, PAYMENT_NOT_FOUND, UNKNOWN_ACTION |
+| 405 | METHOD_NOT_ALLOWED |
+| 409 | SEAT_UNAVAILABLE, SESSION_ALREADY_STARTED, RESERVATION_EXPIRED, ORDER_CANCELLED, ORDER_ALREADY_PAID, PAYMENT_CONFLICT, TICKET_ALREADY_USED, TICKET_CANCELLED, TICKET_SESSION_MISMATCH, REFUND_PENDING, REFUND_FAILED, EMAIL_ALREADY_EXISTS, SESSION_OVERLAP, DUPLICATE_OBJECT, OBJECT_IN_USE, INVALID_STATE |
+| 413/414/415 | превышение лимита тела/URL, неподдерживаемый Content-Type |
+| 500 | INTERNAL_ERROR |
+
+Старые каталожные ошибки и ошибки разбора запроса могут содержать только `success` и `error` без `code`. Frontend показывает локализованное сообщение, а не англоязычный технический текст. `403` не означает аннулирование билета; `TICKET_CANCELLED` — 409.
+
+## 11. Проверка
+
+`cmake --build backend/build -j2` и `ctest --test-dir backend/build --output-on-failure` проверяют модульные тесты. `python3 backend/tests/integration/cgi_smoke.py` проверяет HTTP без бизнес-мутаций, а `--write` создаёт отдельные тестовые данные IT-* и проверяет полный цикл. Для отсутствующих миграций используйте `--legacy`; результат со SKIP не является полной приёмкой. См. `INTEGRATION_HANDOFF_RU.md`.
