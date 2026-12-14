@@ -7,3 +7,4 @@
 \ir migrations/006_final_contract.sql
 \ir migrations/007_order_history.sql
 \ir migrations/008_find_customer.sql
+\ir migrations/009_period_reports.sql
