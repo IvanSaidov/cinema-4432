@@ -197,11 +197,30 @@ public:
     ) {
         auto result = one(
             R"SQL(
-                SELECT cinema.redeem_ticket_details(
-                    $1::integer,
-                    $2::uuid,
-                    $3::integer
+                WITH redeemed AS MATERIALIZED (
+                    SELECT cinema.redeem_ticket_details(
+                        $1::integer,
+                        $2::uuid,
+                        $3::integer
+                    ) AS payload
+                )
+                SELECT (
+                    r.payload || jsonb_build_object(
+                        'row_number', p.row_number,
+                        'seat_number', p.seat_number,
+                        'hall_name', h.name,
+                        'film_title', f.title
+                    )
                 )::text
+                FROM redeemed r
+                JOIN cinema_dev.seats p
+                    ON p.id = (r.payload->>'seat_id')::integer
+                JOIN cinema_dev.sessions s
+                    ON s.id = (r.payload->>'session_id')::integer
+                JOIN cinema_dev.halls h
+                    ON h.id = s.hall_id
+                JOIN cinema_dev.films f
+                    ON f.id = s.film_id
             )SQL",
             {
                 actor_,

@@ -263,14 +263,14 @@ nlohmann::json PostgresAdminRepository::getReports(
             )
             SELECT jsonb_build_object(
                 'summary', jsonb_build_object(
-                    'sessions', count(*),
+                    'session_count', count(*),
                     'capacity', COALESCE(sum(capacity), 0),
-                    'reserved', COALESCE(sum(reserved), 0),
-                    'sold', COALESCE(sum(sold), 0),
+                    'reserved_seats', COALESCE(sum(reserved), 0),
+                    'sold_seats', COALESCE(sum(sold), 0),
                     'available', COALESCE(sum(available), 0),
-                    'collected', COALESCE(sum(collected), 0),
-                    'refunded', COALESCE(sum(refunded), 0),
-                    'revenue',
+                    'sales_amount', COALESCE(sum(collected), 0),
+                    'refund_amount', COALESCE(sum(refunded), 0),
+                    'net_revenue',
                         COALESCE(sum(collected - refunded), 0),
                     'occupancy_percent',
                         COALESCE(
