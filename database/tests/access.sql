@@ -19,6 +19,10 @@ BEGIN
     )->'summary') = 'object';
     ASSERT NOT has_table_privilege('cinema.payments', 'SELECT');
     ASSERT NOT has_table_privilege('cinema.refunds', 'SELECT');
+    ASSERT has_function_privilege('cinema.delete_film(integer,integer)', 'EXECUTE');
+    ASSERT has_function_privilege('cinema.delete_session(integer,integer)', 'EXECUTE');
+    ASSERT NOT has_table_privilege('cinema_dev.films', 'DELETE');
+    ASSERT NOT has_table_privilege('cinema_dev.sessions', 'DELETE');
     ASSERT NOT has_schema_privilege('cinema', 'CREATE');
     ASSERT NOT has_function_privilege('cinema.expire_locked(integer,timestamptz)', 'EXECUTE');
     ASSERT has_function_privilege('cinema.reserve_booking(integer,integer,integer[],integer,integer)', 'EXECUTE');

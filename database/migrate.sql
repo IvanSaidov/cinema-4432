@@ -8,3 +8,4 @@
 \ir migrations/007_order_history.sql
 \ir migrations/008_find_customer.sql
 \ir migrations/009_period_reports.sql
+\ir migrations/010_catalog_deletions.sql
