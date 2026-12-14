@@ -46,6 +46,7 @@ function configureForm(register) {
   byId('account-submit').textContent = register ? 'Зарегистрироваться' : 'Войти';
   byId('account-switch').textContent = register ? 'Уже есть аккаунт' : 'Создать аккаунт';
   byId('name-row').hidden = !register;
+  byId('password-hint').hidden = !register;
   form.elements.namedItem('name').required = register;
   form.elements.password.autocomplete = register ? 'new-password' : 'current-password';
   form.elements.password.value = '';
@@ -64,15 +65,30 @@ function authBusy(busy) {
   byId('account-button').disabled = busy;
 }
 
+// The CGI checks std::string::size() on the decoded UTF-8 fields.
+function registrationError({name, email, password}) {
+  const encoder = new TextEncoder();
+  if (!name) return ['name', 'Введите имя.'];
+  if (encoder.encode(name).length > 200) return ['name', 'Сократите имя до 200 байт (до 100 русских букв).'];
+  if (encoder.encode(email).length > 254) return ['email', 'Сократите адрес электронной почты до 254 байт.'];
+  const size = encoder.encode(password).length;
+  if (size < 8) return ['password', 'Пароль слишком короткий. Добавьте ещё несколько символов.'];
+  if (size > 1024) return ['password', 'Пароль слишком длинный. Допустимо до 1024 байт.'];
+}
+
 async function submitAccount(event) {
   event.preventDefault();
   const form = event.target;
   const action = registration ? 'register' : 'login';
   const fields = {email:form.elements.email.value.trim(), password:form.elements.password.value};
-  if (registration) fields.name = form.elements.namedItem('name').value.trim();
-  if (registration && !fields.name) {
-    byId('auth-error').textContent = 'Введите имя.';
-    return;
+  if (registration) {
+    fields.name = form.elements.namedItem('name').value.trim();
+    const problem = registrationError(fields);
+    if (problem) {
+      byId('auth-error').textContent = problem[1];
+      form.elements.namedItem(problem[0]).focus();
+      return;
+    }
   }
   authBusy(true);
   byId('auth-error').textContent = '';
@@ -94,8 +110,18 @@ async function submitAccount(event) {
       byId('booking').scrollIntoView();
     }
   } catch (error) {
-    byId('auth-error').textContent = error.status === 401 ? 'Проверьте почту и пароль.'
-      : error.status ? error.message : 'Не удалось подтвердить вход или регистрацию.';
+    let message = error.status ? error.message : 'Не удалось подтвердить вход или регистрацию.';
+    if (error.status === 401) message = 'Проверьте почту и пароль.';
+    if (action === 'register') {
+      if (error.status === 404 || error.code === 'UNKNOWN_ACTION') {
+        message = 'Регистрация пока недоступна на сервере. Обратитесь к администратору стенда.';
+      } else if (error.code === 'REGISTRATION_CONFLICT') {
+        message = messages.EMAIL_ALREADY_EXISTS;
+      } else if (error.code === 'INVALID_PARAMETER') {
+        message = 'Сервер отклонил данные регистрации. Проверьте имя и почту. Если ошибка повторится, сообщите администратору код INVALID_PARAMETER.';
+      }
+    }
+    byId('auth-error').textContent = message;
   } finally {
     form.elements.password.value = '';
     authBusy(false);

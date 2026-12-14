@@ -28,7 +28,12 @@ window.fetch = async (target, options) => {
     testRole = params.get('email').split('@')[0];
     return ok({});
   }
-  if (action === 'register') return ok({id:2});
+  if (action === 'register') {
+    if (legacy) return fail(404, 'UNKNOWN_ACTION');
+    if (params.get('email') === 'invalid@example.org') return fail(400, 'INVALID_PARAMETER');
+    if (params.get('email') === 'taken@example.org') return fail(409, 'EMAIL_ALREADY_EXISTS');
+    return ok({id:2});
+  }
   if (action === 'logout') {
     testRole = null;
     return ok({});

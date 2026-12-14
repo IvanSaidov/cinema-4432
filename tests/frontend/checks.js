@@ -239,13 +239,35 @@ async function checkCgi() {
   await signOut();
   click('#account-button');
   click('#account-switch');
-  q('#account [name=name]').value = 'Иван';
+  check(!q('#password-hint').hidden, 'Registration hint');
+  const beforeRegister = posts.length;
+  const password = q('#account [name=password]');
   q('#account [name=email]').value = 'test@example.org';
-  q('#account [name=password]').value = 'fake-password';
+  q('#account [name=name]').value = 'Я'.repeat(101);
+  password.value = 'fake-password';
+  click('#account-submit');
+  check(posts.length === beforeRegister && q('#auth-error').textContent.includes('200 байт'), 'Name byte limit');
+  q('#account [name=name]').value = 'Иван';
+  for (const [value, expected] of [['1234567','короткий'], ['Я'.repeat(513),'длинный']]) {
+    password.value = value;
+    click('#account-submit');
+    check(posts.length === beforeRegister && q('#auth-error').textContent.includes(expected),
+      'Invalid password must not be sent');
+  }
+  for (const [email, expected] of [['invalid@example.org','INVALID_PARAMETER'], ['taken@example.org','уже зарегистрирована']]) {
+    q('#account [name=email]').value = email;
+    password.value = 'fake-password';
+    click('#account-submit');
+    await delay();
+    check(q('#auth-error').textContent.includes(expected) && !password.value, 'Registration rejection ' + email);
+  }
+  q('#account [name=email]').value = 'test@example.org';
+  password.value = 'тест';
   click('#account-submit');
   await delay();
   const reg = new URLSearchParams(posts.at(-1));
-  check(reg.get('action') === 'register' && reg.get('name') === 'Иван' && !reg.has('role'), 'Register');
+  check(reg.get('action') === 'register' && reg.get('name') === 'Иван' && !reg.has('role') &&
+    reg.get('password') === 'тест' && q('#password-hint').hidden && q('#auth-error').textContent.includes('Аккаунт создан'), 'Register');
   click('#account-close');
   await signIn('controller');
   await control('T6','разрешён');
@@ -297,6 +319,13 @@ async function signIn(who) {
       click('[data-seat="5"]');
       click('#book');
       check(q('#account').open && !posts.length && !q('#hall').hidden, 'Catalog on old CGI');
+      click('#account-switch');
+      q('#account [name=name]').value = 'Иван';
+      q('#account [name=email]').value = 'test@example.org';
+      q('#account [name=password]').value = 'fake-password';
+      click('#account-submit');
+      await delay();
+      check(q('#auth-error').textContent.includes('Регистрация пока недоступна'), 'Unavailable registration');
     } else await checkCgi();
     document.body.dataset.outcome ||= 'PASS';
   } catch (e) {
