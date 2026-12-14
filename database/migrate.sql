@@ -6,3 +6,4 @@
 \ir migrations/005_auth_sessions.sql
 \ir migrations/006_final_contract.sql
 \ir migrations/007_order_history.sql
+\ir migrations/008_find_customer.sql

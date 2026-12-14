@@ -9,6 +9,10 @@ BEGIN
     ASSERT NOT has_table_privilege('cinema.orders', 'INSERT');
     ASSERT NOT has_table_privilege('cinema.tickets', 'UPDATE');
     ASSERT NOT has_table_privilege('cinema.users', 'SELECT');
+    ASSERT has_function_privilege('cinema.find_customer(integer,text)', 'EXECUTE');
+    ASSERT cinema.find_customer(
+        (SELECT id FROM cinema.auth_record('cashier@example.test')), 'buyer@example.test'
+    )->>'email' = 'buyer@example.test';
     ASSERT NOT has_schema_privilege('cinema', 'CREATE');
     ASSERT NOT has_function_privilege('cinema.expire_locked(integer,timestamptz)', 'EXECUTE');
     ASSERT has_function_privilege('cinema.reserve_booking(integer,integer,integer[],integer,integer)', 'EXECUTE');
