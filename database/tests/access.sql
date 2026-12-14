@@ -1,0 +1,18 @@
+-- Run authenticated as cinema_app after migrations and the demonstration seed.
+DO $$
+BEGIN
+    ASSERT current_user = 'cinema_app';
+    ASSERT (SELECT count(*) FROM cinema_dev.films) > 0;
+    ASSERT NOT has_table_privilege('cinema.orders', 'INSERT');
+    ASSERT NOT has_table_privilege('cinema.tickets', 'UPDATE');
+    ASSERT NOT has_table_privilege('cinema.users', 'SELECT');
+    ASSERT NOT has_schema_privilege('cinema', 'CREATE');
+    ASSERT NOT has_function_privilege('cinema.expire_locked(integer,timestamptz)', 'EXECUTE');
+    ASSERT has_function_privilege('cinema.reserve_booking(integer,integer,integer[],integer,integer)', 'EXECUTE');
+    BEGIN
+        PERFORM cinema.create_session(1, 1, 1, now() + interval '1 day', 550);
+        RAISE EXCEPTION 'A customer cannot create a session';
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+END;
+$$;

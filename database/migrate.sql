@@ -1,0 +1,7 @@
+\set ON_ERROR_STOP on
+\ir migrations/001_schema.sql
+\ir migrations/002_operations.sql
+\ir migrations/003_privileges.sql
+\ir migrations/004_refunds_and_admission.sql
+\ir migrations/005_auth_sessions.sql
+\ir migrations/006_final_contract.sql
