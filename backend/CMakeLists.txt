@@ -258,3 +258,32 @@ add_test(
     NAME auth_unit_test
     COMMAND auth_test
 )
+
+target_sources(
+    cinema_database PRIVATE
+    src/infrastructure/postgres/postgres_booking_repository.cpp
+)
+
+target_link_libraries(
+    cinema_database PRIVATE
+    nlohmann_json::nlohmann_json
+)
+
+add_executable(
+    checkout_serializer_test
+    tests/unit/checkout_serializer_test.cpp
+)
+
+target_include_directories(
+    checkout_serializer_test PRIVATE include
+)
+
+target_link_libraries(
+    checkout_serializer_test PRIVATE
+    nlohmann_json::nlohmann_json
+)
+
+add_test(
+    NAME checkout_serializer_unit_test
+    COMMAND checkout_serializer_test
+)
