@@ -9,3 +9,5 @@
 \ir migrations/008_find_customer.sql
 \ir migrations/009_period_reports.sql
 \ir migrations/010_catalog_deletions.sql
+\ir migrations/011_seat_catalog.sql
+\ir migrations/012_booking_seat_limit.sql

@@ -16,6 +16,10 @@ DECLARE
     v_case record;
     v_past_session integer;
     v_foreign_seat integer := (SELECT max(id) FROM seats);
+    v_large_hall integer;
+    v_large_session integer;
+    v_large_seats integer[];
+    v_admin integer := (SELECT id FROM users WHERE email = 'admin@example.test');
 BEGIN
     v_result := reserve_booking(v_actor, v_session, ARRAY[v_seats[2], v_seats[1]], 120);
     v_order := (v_result->>'id')::uuid;
@@ -54,6 +58,24 @@ BEGIN
             END IF;
         END;
     END LOOP;
+
+    v_large_hall := save_hall(v_admin, NULL, 'Тест лимита мест ' || gen_random_uuid());
+    SELECT array_agg(add_seat(v_admin, v_large_hall, 1, n) ORDER BY n) INTO STRICT v_large_seats
+    FROM generate_series(1, 11) AS g(n);
+    v_large_session := create_session(v_admin, v_film, v_large_hall, clock_timestamp() + interval '1 day', 550);
+    BEGIN
+        PERFORM reserve_order(v_actor, v_large_session, v_large_seats);
+        RAISE EXCEPTION 'Заказ на 11 мест должен быть отклонён';
+    EXCEPTION WHEN invalid_parameter_value THEN NULL;
+    END;
+    BEGIN
+        PERFORM reserve_booking(v_actor, v_large_session, v_large_seats, 120);
+        RAISE EXCEPTION 'Заказ на 11 мест через reserve_booking должен быть отклонён';
+    EXCEPTION WHEN invalid_parameter_value THEN NULL;
+    END;
+    ASSERT NOT EXISTS (SELECT FROM orders WHERE session_id = v_large_session);
+    v_result := reserve_booking(v_actor, v_large_session, v_large_seats[1:10], 120);
+    ASSERT jsonb_array_length(v_result->'items') = 10;
 
     BEGIN
         UPDATE orders SET total_amount = total_amount + 1 WHERE id = v_order;
