@@ -207,3 +207,54 @@ add_test(
     NAME ticket_unit_test
     COMMAND ticket_test
 )
+
+find_package(PkgConfig REQUIRED)
+
+pkg_check_modules(
+    SODIUM REQUIRED
+    IMPORTED_TARGET libsodium
+)
+
+add_library(
+    cinema_security STATIC
+    src/infrastructure/security/crypto.cpp
+)
+
+target_include_directories(
+    cinema_security PUBLIC include
+)
+
+target_link_libraries(
+    cinema_security PUBLIC
+    PkgConfig::SODIUM
+)
+
+add_executable(
+    crypto_test
+    tests/unit/crypto_test.cpp
+)
+
+target_link_libraries(
+    crypto_test PRIVATE
+    cinema_security
+)
+
+add_test(
+    NAME crypto_unit_test
+    COMMAND crypto_test
+)
+
+add_executable(
+    auth_test
+    tests/unit/auth_test.cpp
+)
+
+target_link_libraries(
+    auth_test PRIVATE
+    cinema_security
+)
+
+add_test(
+    NAME auth_unit_test
+    COMMAND auth_test
+)
