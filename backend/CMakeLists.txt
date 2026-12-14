@@ -307,3 +307,13 @@ target_sources(
     cinema_database PRIVATE
     src/infrastructure/postgres/postgres_order_repository.cpp
 )
+
+target_sources(
+    cinema_database PRIVATE
+    src/infrastructure/postgres/postgres_admin_repository.cpp
+)
+
+target_sources(
+    cinema.cgi PRIVATE
+    src/http/admin_actions.cpp
+)

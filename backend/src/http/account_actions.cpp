@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include "http/cookie.hpp"
+#include "http/admin_actions.hpp"
 #include "http/uuid.hpp"
 #include "http/order_serializer.hpp"
 #include "infrastructure/postgres/postgres_order_repository.hpp"
@@ -189,13 +190,16 @@ bool handleAccountAction(
         action != "me" &&
         action != "reserve" &&
         action != "order" &&
-        action != "cancel"
+        action != "cancel" &&
+        !isAdminAction(action)
     ) {
         return false;
     }
 
     const std::string method =
-        (action == "me" || action == "order") ? "GET" : "POST";
+        (action == "me" ||
+         action == "order" ||
+         isAdminReadAction(action)) ? "GET" : "POST";
 
     if (request.method != method) {
         reply(405, {
@@ -340,6 +344,27 @@ bool handleAccountAction(
 
         if (action == "me") {
             success(action, userJson(*user));
+            return true;
+        }
+
+        if (isAdminAction(action)) {
+
+            if (!application::services::
+                    Authorization::canManageCatalog(*user)) {
+                failure(
+                    403, "FORBIDDEN",
+                    "Administrator privileges required"
+                );
+                return true;
+            }
+
+            success(
+                action,
+                executeAdminAction(
+                    request, action, *user, database
+                )
+            );
+
             return true;
         }
 
@@ -503,6 +528,61 @@ bool handleAccountAction(
             failure(
                 409, "ORDER_ALREADY_PAID",
                 "Paid order requires refund"
+            );
+
+        } else if (
+            isAdminAction(action) &&
+            error.sqlState() == "23P01"
+        ) {
+
+            failure(
+                409, "SESSION_OVERLAP",
+                "Sessions overlap"
+            );
+
+        } else if (
+            isAdminAction(action) &&
+            error.sqlState() == "23505"
+        ) {
+
+            failure(
+                409, "DUPLICATE_OBJECT",
+                "Object already exists"
+            );
+
+        } else if (
+            isAdminAction(action) &&
+            error.sqlState() == "P0001"
+        ) {
+
+            failure(
+                409, "INVALID_STATE",
+                "Operation conflicts with current state"
+            );
+
+        } else if (
+            isAdminAction(action) &&
+            error.sqlState() == "P0002"
+        ) {
+
+            failure(
+                404, "OBJECT_NOT_FOUND",
+                "Object not found"
+            );
+
+        } else if (
+            isAdminAction(action) &&
+            (
+                error.sqlState() == "22007" ||
+                error.sqlState() == "22008" ||
+                error.sqlState() == "22003" ||
+                error.sqlState() == "23503"
+            )
+        ) {
+
+            failure(
+                400, "INVALID_PARAMETER",
+                "Invalid administrative parameters"
             );
 
         } else if (error.sqlState() == "42501") {
