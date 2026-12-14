@@ -15,6 +15,8 @@
 <script defer src="tickets.js"></script>
 <script defer src="roles.js"></script>
 <script defer src="reports.js"></script>
+<script defer src="order-api.js"></script>
+<script defer src="account.js"></script>
 <script defer src="app.js"></script>
 
 </head>
@@ -30,10 +32,12 @@
       <a href="#admin/reports">Отчёты</a>
     </nav>
     <div class="role-tools">
+      <span id="account-name" hidden></span>
+      <button id="account-button" type="button" hidden>Войти</button>
       <span id="mode" class="badge"></span>
       <label data-demo>Роль
         <select id="role">
-          <option value="viewer">Зритель</option>
+          <option value="customer">Зритель</option>
           <option value="cashier">Кассир</option>
           <option value="controller">Контролёр</option>
           <option value="admin">Администратор</option>
@@ -43,6 +47,7 @@
   </div>
 </header>
 <main class="shell">
+  <p id="account-status" role="status" class="status"></p>
   <div id="catalog">
     <section class="cashier-head" hidden>
       <div class="heading"><h1>Касса</h1><p class="muted">Новая продажа или обслуживание заказа зрителя</p></div>
@@ -84,6 +89,9 @@
         <p class="muted" id="order-info">Сначала выберите сеанс.</p>
         <ul id="items" aria-label="Места в заказе"></ul>
         <div class="total"><span>Итого</span><strong id="total">0 ₽</strong></div>
+        <label id="customer-field" hidden>ID зрителя
+          <input id="customer-id" type="number" min="1" step="1" max="2147483647" required placeholder="Введите ID покупателя">
+        </label>
         <button class="primary" id="book" type="button" disabled>Забронировать</button>
         <p class="muted status">Резерв на 15 минут. Время сеансов указано по Москве.</p>
         <p class="status" id="status" role="status"></p>
@@ -94,6 +102,26 @@
 </main>
 <footer class="site-footer"><div class="shell split"><span>Киноцентр · учебный проект</span>
   <button id="reset-demo" type="button" data-demo>Сбросить демоданные</button><a id="switch-mode" href="?demo=1">Открыть демоверсию</a></div></footer>
+<dialog id="account" aria-labelledby="account-title">
+  <form class="stack" id="account-form" method="post">
+    <div class="split">
+      <h2 id="account-title">Вход</h2>
+      <button type="button" id="account-close" aria-label="Закрыть">×</button>
+    </div>
+    <label id="name-row" hidden>Имя
+      <input name="name" autocomplete="name" maxlength="120">
+    </label>
+    <label>Электронная почта
+      <input name="email" type="email" required maxlength="254" autocomplete="username">
+    </label>
+    <label>Пароль
+      <input name="password" type="password" required maxlength="1024" autocomplete="current-password">
+    </label>
+    <p class="warning" role="alert" id="auth-error"></p>
+    <button class="primary" id="account-submit">Войти</button>
+    <button type="button" id="account-switch">Создать аккаунт</button>
+  </form>
+</dialog>
 <dialog id="confirm">
   <form method="dialog" class="stack">
     <h2 id="question"></h2>

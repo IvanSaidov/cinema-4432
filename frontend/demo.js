@@ -29,10 +29,10 @@ function demoSeats(show) {
   }
   for (const order of db.orders) {
     if (order.show.id !== show.id) continue;
-    if (order.status === 'paid' || (order.status === 'reserved' && order.expires > Date.now())) {
+    if (['paid','partially_refunded'].includes(order.status) || (order.status === 'reserved' && order.expires > Date.now())) {
       for (const place of order.places) {
         if (order.tickets.some(t => t.place.id === place.id && t.status === 'cancelled')) continue;
-        states.set(place.id, order.status === 'paid' ? 'sold' : 'reserved');
+        states.set(place.id, order.status === 'reserved' ? 'reserved' : 'sold');
       }
     }
   }
@@ -66,7 +66,7 @@ function demoRequest(action, fields) {
 }
 
 
-let declineNext = false;
+let nextDemoPayment = 'succeeded';
 function demoCheckout(action, fields) {
   function reject(code) {
     throw Object.assign(new Error(messages[code]), {code, status: 409});
@@ -78,11 +78,12 @@ function demoCheckout(action, fields) {
     if (order.status !== 'reserved' || order.expires <= Date.now()) reject('RESERVATION_EXPIRED');
     if (action === 'cancel') return {id: order.id, status: 'cancelled'};
     if (Date.parse(order.show.starts_at) <= Date.now()) reject('SESSION_ALREADY_STARTED');
-    const fail = declineNext;
-    declineNext = false;
+    const status = nextDemoPayment;
+    nextDemoPayment = 'succeeded';
+    const fail = status !== 'succeeded';
     return {
       order_id: order.id, order_status: fail ? 'reserved' : 'paid',
-      payment: {id: fields.attempt_id, amount: order.total, status: fail ? 'failed' : 'succeeded'},
+      payment: {id: fields.attempt_id, amount: order.total, status},
       tickets: fail ? [] : order.places.map(place => ({
         id: order.id + '-' + place.id, seat_id: Number(place.id), order_id: order.id,
         session_id: order.show.id, price: place.price, status: 'issued', issued_at: new Date().toISOString(),
@@ -94,11 +95,12 @@ function demoCheckout(action, fields) {
   const ticket = order.tickets.find(t => t.code === fields.ticket_id);
   if (ticket.status === 'used') reject('TICKET_ALREADY_USED');
   if (ticket.status === 'cancelled') reject('TICKET_CANCELLED');
+  if (action === 'validate_ticket' && Number(fields.session_id) !== order.show.id) reject('TICKET_SESSION_MISMATCH');
   if (action === 'validate_ticket') return {id: ticket.code, status: 'used', order_id: order.id,
     seat_id: Number(ticket.place.id), session_id: order.show.id, used_at: new Date().toISOString()};
   if (action !== 'refund') reject('INVALID_PARAMETER');
   if (Date.parse(order.show.starts_at) <= Date.now()) reject('SESSION_ALREADY_STARTED');
   const last = order.tickets.every(t => t === ticket || t.status === 'cancelled');
   return {ticket_id: ticket.code, order_id: order.id, amount: ticket.place.price, refunded_at: new Date().toISOString(),
-    ticket_status: 'cancelled', order_status: last ? 'refunded' : 'paid'};
+    ticket_status: 'cancelled', order_status: last ? 'refunded' : 'partially_refunded'};
 }

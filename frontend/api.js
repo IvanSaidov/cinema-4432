@@ -6,7 +6,7 @@ const reserveMs = 15 * 60 * 1000;
 async function requestApi(action, fields = {}, method = 'GET') {
   if (demoMode) return method === 'POST' && action !== 'reserve' ? demoCheckout(action, fields) : demoRequest(action, fields);
   const params = new URLSearchParams({action, ...fields});
-  const options = {method, headers: {Accept: 'application/json'}, signal: AbortSignal.timeout(10000), cache: 'no-store'};
+  const options = {method, credentials: 'same-origin', headers: {Accept: 'application/json'}, signal: AbortSignal.timeout(10000), cache: 'no-store'};
   const endpoint = '/cgi-bin/cinema.cgi';
   if (method === 'POST') {
     options.headers['Content-Type'] = 'application/x-www-form-urlencoded;charset=UTF-8';
@@ -17,6 +17,9 @@ async function requestApi(action, fields = {}, method = 'GET') {
   if (!response.ok || result?.success !== true) {
     const message = result?.error?.message || result?.error || 'Неожиданный ответ CGI.';
     const code = result?.code;
+    if ((response.status === 401 || code === 'UNAUTHORIZED') && !['login','register','me','logout'].includes(action)) {
+      expireAccount();
+    }
     const hint = messages[code] || (message === 'Unknown action' ? 'Эта операция ещё не подключена к CGI.' : 'Сервер отклонил запрос.');
     throw Object.assign(new Error(hint), {status: response.status, code});
   }
@@ -32,8 +35,10 @@ const messages = {
   ORDER_CANCELLED: 'Заказ отменён.', RESERVATION_EXPIRED: 'Срок резерва истёк.',
   AMOUNT_MISMATCH: 'Сумма изменилась. Уточните стоимость в кассе.',
   PAYMENT_CONFLICT: 'Уточните статус предыдущей оплаты в кассе.',
+  TICKET_SESSION_MISMATCH: 'Билет выдан на другой сеанс.',
   TICKET_NOT_FOUND: 'Билет не найден.', TICKET_ALREADY_USED: 'Билет уже использован.',
   TICKET_CANCELLED: 'Билет аннулирован.', UNAUTHORIZED: 'Войдите в систему.',
+  INVALID_CREDENTIALS: 'Проверьте почту и пароль.', EMAIL_ALREADY_EXISTS: 'Эта почта уже зарегистрирована.',
   FORBIDDEN: 'Недостаточно прав для этой операции.', INTERNAL_ERROR: 'Ошибка сервера.',
 };
 
@@ -56,7 +61,15 @@ function readReservation(data, show, places) {
 }
 
 function applyPayment(order, data) {
-  requireResult(data?.order_id === order.id && data.payment?.amount === order.total && Array.isArray(data.tickets));
+  requireResult(data?.order_id === order.id && data.payment);
+  if (data.payment.status === 'unapplied') {
+    order.unapplied = true;
+    order.tickets = [];
+    if (['reserved','expired','cancelled'].includes(data.order_status)) order.status = data.order_status;
+    delete order.attempt;
+    return;
+  }
+  requireResult(data.payment.amount === order.total && Array.isArray(data.tickets));
   if (data.payment.status === 'failed') {
     requireResult(data.order_status === 'reserved' && !data.tickets.length);
     order.declined = true;

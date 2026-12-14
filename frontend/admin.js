@@ -54,7 +54,7 @@ function adminPage(key = 'films') {
 
 function blocked(kind, original, next) {
   if (!original) return '';
-  if (kind === 'shows' && db.orders.some(o => o.show.id === original.id && ['reserved','paid'].includes(o.status))) {
+  if (kind === 'shows' && db.orders.some(o => o.show.id === original.id && ['reserved','paid','partially_refunded'].includes(o.status))) {
     return 'У сеанса есть действующие заказы.';
   }
   const inUse = db.shows.some(s => s[kind === 'films' ? 'film_id' : 'hall_id'] === original.id);

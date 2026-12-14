@@ -133,3 +133,12 @@ body[data-role="cashier"] .booking { margin-top: 16px; }
   .sales-table tr { padding-bottom: 12px; }
   .sales-table th:first-child { white-space: normal; }
 }
+
+#account-button { padding: 8px 14px; }
+#account-status:not(:empty) { margin-bottom: 20px; }
+#account-name { font-size: .88rem; overflow-wrap: anywhere; max-width: 240px; }
+#customer-field { display: block; margin-bottom: 14px; }
+.partially_refunded { background: #313048; color: #d7d1ff; }
+.compensation { background: #4a222b; color: #ffcbcd; }
+#account-close { font-size: 1.4rem; line-height: 1; }
+.filters select { min-height: 46px; }

@@ -2,7 +2,7 @@
 
 const percent = new Intl.NumberFormat('ru-RU', {style:'percent', maximumFractionDigits:1});
 
-function reportData(from, to) {
+function reportData(from, to, hallId = '') {
   const undated = !from && !to;
   let missing = false;
   function inRange(timestamp) {
@@ -18,6 +18,8 @@ function reportData(from, to) {
   const sales = new Map();
   for (const order of db.orders) {
     if (!order.tickets.length) continue;
+    const idOfHall = order.show.hall.id ?? db.shows.find(s => s.id === order.show.id)?.hall_id;
+    if (hallId && String(idOfHall) !== hallId) continue;
     const paid = inRange(order.paidAt);
     for (const t of order.tickets) {
       const refunded = t.status === 'cancelled' && inRange(t.refundedAt);
@@ -46,12 +48,13 @@ function reportData(from, to) {
   // Occupancy uses the date of the performance and the actual seat map.
   const halls = new Map();
   for (const show of db.shows) {
-    if (!inRange(show.starts_at)) continue;
+    if ((hallId && String(show.hall_id) !== hallId) || !inRange(show.starts_at)) continue;
     const seats = demoSeats(show);
     const room = db.halls.find(h => h.id === show.hall_id);
-    const row = halls.get(room.id) ?? {name:room.name, shows:0, capacity:0, occupied:0};
+    const row = halls.get(room.id) ?? {name:room.name, shows:0, capacity:0, occupied:0, reserved:0};
     row.shows++;
     row.capacity += seats.length;
+    row.reserved += seats.filter(s => s.status === 'reserved').length;
     row.occupied += seats.filter(s => s.status === 'sold').length;
     halls.set(room.id, row);
   }
@@ -83,13 +86,13 @@ function reportTable(rows) {
   return wrap;
 }
 
-function renderReport(output, from, to) {
+function renderReport(output, from, to, hallId) {
   output.replaceChildren();
   if (from && to && from > to) {
     output.append(element('p', 'warning', 'Начало периода не может быть позже его окончания.'));
     return;
   }
-  const {sales, totals, rooms, capacity, occupied, missing} = reportData(from, to);
+  const {sales, totals, rooms, capacity, occupied, missing} = reportData(from, to, hallId);
   const stats = element('div', 'tickets metrics');
   stats.append(panel(rubles(totals.gross), 'Продажи · билетов ' + totals.sold),
     panel(rubles(totals.refunds), 'Возвраты · билетов ' + totals.returned),
@@ -114,7 +117,7 @@ function renderReport(output, from, to) {
     meter.max = room.capacity;
     meter.value = room.occupied;
     item.append(line, meter, element('p', 'muted',
-      'Продано ' + room.occupied + ' из ' + room.capacity + ' мест · сеансов ' + room.shows));
+      'Продано ' + room.occupied + ' из ' + room.capacity + ' мест · в резерве ' + room.reserved + ' · сеансов ' + room.shows));
     output.append(item);
   }
 }
@@ -134,14 +137,74 @@ function reportPage() {
   }
   const from = dateField('from', 'Начало периода');
   const to = dateField('to', 'Конец периода');
-  const refresh = () => renderReport(output, from.value, to.value);
+  const hallLabel = element('label', '', 'Кинозал');
+  const select = element('select');
+  select.name = 'hall_id';
+  select.add(new Option('Все залы',''));
+  hallLabel.append(select);
+  filter.append(hallLabel);
+  const refresh = () => demoMode ? renderReport(output, from.value, to.value, select.value)
+    : loadServerReport(output, from.value, to.value, select.value);
+  const halls = new Map();
+  if (demoMode) {
+    for (const room of db.halls) select.add(new Option(room.name, room.id));
+  } else {
+    from.required = to.required = true;
+    to.value = days.format(new Date());
+    from.value = to.value.slice(0, 8) + '01';
+    requestApi('sessions').then(data => {
+      for (const s of asList(data)) if (s.hall_id) halls.set(s.hall_id, s.hall_name);
+      for (const [id, name] of halls) select.add(new Option(name, id));
+    }).catch(() => { select.disabled = true; });
+  }
   filter.append(element('button','primary','Сформировать'),
-    button('Сегодня', () => { from.value = to.value = days.format(new Date()); refresh(); }),
-    button('Всё время', () => { filter.reset(); refresh(); }));
+    button('Сегодня', () => { from.value = to.value = days.format(new Date()); refresh(); }));
+  if (demoMode) filter.append(button('Всё время', () => { filter.reset(); refresh(); }));
   filter.onsubmit = event => {
     event.preventDefault();
     refresh();
   };
-  page.append(filter, element('small', 'muted', 'Период включает обе даты по Москве. Оставьте даты пустыми, чтобы увидеть все операции.'), output);
+  page.append(filter, element('small', 'muted', 'Период включает обе даты по Москве.'), output);
   refresh();
+}
+
+// Proposed response only. Once the DBA confirms the field names, change this adapter.
+function readReport(data) {
+  const values = data?.summary ?? data;
+  for (const key of ['session_count','capacity','sold_seats','reserved_seats','sales_amount',
+    'refund_amount','net_revenue']) requireResult(Number.isSafeInteger(values?.[key]));
+  requireResult(values.capacity >= 0 && values.sold_seats >= 0 && values.reserved_seats >= 0 &&
+    values.sold_seats + values.reserved_seats <= values.capacity &&
+    values.sales_amount - values.refund_amount === values.net_revenue);
+  const occupancy = values.occupancy_percent;
+  requireResult(!values.capacity || (Number.isFinite(occupancy) && occupancy >= 0 && occupancy <= 100));
+  return [
+    [values.session_count, 'Сеансы'], [values.capacity, 'Мест на всех сеансах'],
+    [values.sold_seats, 'Продано мест'], [values.reserved_seats, 'В резерве'],
+    [rubles(values.sales_amount), 'Продажи'], [rubles(values.refund_amount), 'Возвраты'],
+    [rubles(values.net_revenue), 'Итоговая выручка'],
+    [values.capacity ? percent.format(occupancy / 100) : '—', 'Заполняемость'],
+  ];
+}
+
+let reportRequest = 0;
+async function loadServerReport(output, from, to, hallId) {
+  const version = ++reportRequest;
+  if (!from || !to || from > to) {
+    output.replaceChildren(element('p','warning','Проверьте начало и конец периода.'));
+    return;
+  }
+  output.textContent = 'Запрашиваем отчёт…';
+  const fields = {date_from:from, date_to:to};
+  if (hallId) fields.hall_id = hallId;
+  try {
+    const data = await requestApi('reports', fields);
+    if (version !== reportRequest) return;
+    const metrics = element('div','tickets metrics');
+    for (const [amount, label] of readReport(data)) metrics.append(panel(amount, label));
+    output.replaceChildren(metrics);
+  } catch (e) {
+    if (version === reportRequest) output.replaceChildren(element('p','warning',
+      e.status ? e.message : 'Не удалось прочитать отчёт. Проверьте подключение и формат ответа CGI.'));
+  }
 }

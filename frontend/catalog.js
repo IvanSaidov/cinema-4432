@@ -144,7 +144,7 @@ function renderOrder() {
   }));
   byId('total').textContent = money.format(unitPrice * places.length / 100);
   byId('book').disabled = pending || !places.length || Date.parse(session?.starts_at) <= Date.now();
-  byId('book').textContent = pending ? 'Бронируем…' : role === 'cashier' ? 'Оформить заказ' : 'Забронировать';
+  byId('book').textContent = pending ? 'Бронируем…' : role === 'guest' ? 'Войти для бронирования' : role === 'cashier' ? 'Оформить заказ' : 'Забронировать';
   byId('status').classList.toggle('warning', Boolean(notice));
   byId('status').textContent = notice || (hall && !places.length ? 'Выберите свободное место на схеме.' : '');
 }
@@ -165,7 +165,7 @@ async function loadSchedule() {
       return {
         id: show.id,
         film: catalog.get(show.film_id) ?? {id: show.film_id, title: show.film_title},
-        hall: {name: show.hall_name},
+        hall: {id:show.hall_id, name: show.hall_name},
         starts_at: show.starts_at,
         available_seats: show.available_seats,
         seatPrice,

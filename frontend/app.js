@@ -1,19 +1,21 @@
 'use strict';
 
 const page = byId('page');
-const storageKey = demoMode ? 'cinema.demo.v1' : 'cinema.cgi.v1';
+const storageKey = 'cinema.demo.v1';
 function readState() {
+  if (!demoMode) return {orders:[]};
   try {
-    const saved = (demoMode ? localStorage : sessionStorage).getItem(storageKey);
+    const saved = localStorage.getItem(storageKey);
     if (saved) return JSON.parse(saved);
   } catch { /* Storage may be disabled for local files. */ }
-  return demoMode ? createDemo() : {orders: []};
+  return createDemo();
 }
 let db = readState();
 
 function saveState() {
+  if (!demoMode) return;
   try {
-    (demoMode ? localStorage : sessionStorage).setItem(storageKey, JSON.stringify(db));
+    localStorage.setItem(storageKey, JSON.stringify(db));
   } catch {
     byId('mode').textContent = (demoMode ? 'Демо' : 'CGI') + ' · без сохранения';
   }
@@ -73,6 +75,10 @@ function clearSelection() {
 byId('book').onclick = async () => {
   const places = selectedPlaces();
   if (pending || !places.length || !session) return;
+  if (role === 'guest') return openLogin();
+  if (!['customer','cashier'].includes(role)) return;
+  const customer = byId('customer-id');
+  if (role === 'cashier' && !customer.reportValidity()) return;
   const sentAt = Date.now();
   if (Date.parse(session.starts_at) <= sentAt) {
     notice = 'Сеанс уже начался. Выберите другой.';
@@ -80,7 +86,9 @@ byId('book').onclick = async () => {
     renderOrder();
     return;
   }
+  const identity = identityVersion;
   pending = true;
+  customer.disabled = true;
   byId('role').disabled = true;
   notice = '';
   renderSchedule();
@@ -89,9 +97,12 @@ byId('book').onclick = async () => {
   let created;
   try {
     const fields = {session_id: session.id, seat_ids: places.map(place => place.id).join(',')};
+    if (role === 'cashier') fields.customer_id = customer.valueAsNumber;
     const data = await requestApi('reserve', fields, 'POST');
+    if (identity !== identityVersion) return;
     created = readReservation(data, session, places);
     created.channel = role;
+    if (role === 'cashier') created.customerId = fields.customer_id;
     db.orders = [created, ...db.orders.filter(item => item.id !== created.id)];
     saveState();
     clearSelection();
@@ -104,30 +115,33 @@ byId('book').onclick = async () => {
       notice = 'Статус заказа неизвестен. Уточните его на стенде перед повторным бронированием.';
       selections.clear();
     }
-    await loadHall(session);
+    if (session) await loadHall(session);
   } finally {
     pending = false;
+    customer.disabled = false;
     byId('role').disabled = false;
     renderSchedule();
     renderHall();
     renderOrder();
   }
-  if (created) location.hash = orderUrl(created);
+  if (created) {
+    if (role === 'cashier' && !demoMode) customer.value = '';
+    location.hash = orderUrl(created);
+  }
 };
 
 function route() {
   let [view, key] = location.hash.slice(1).split('/');
   if (!canView(view || 'home')) {
-    history.replaceState(null, '', workspaces[role].start);
-    view = workspaces[role].start.slice(1);
-    key = undefined;
+    history.replaceState(null, '', workspaceStart());
+    [view, key] = location.hash.slice(1).split('/');
   }
   const home = !view || view === 'home' || view === 'schedule';
   const returning = byId('catalog').hidden;
   page.hidden = home;
   byId('catalog').hidden = !home;
   page.replaceChildren();
-  byId('counter').textContent = visibleOrders().filter(o => o.status === 'reserved').length || '';
+  byId('counter').textContent = visibleOrders().filter(o => !o.unapplied && o.status === 'reserved').length || '';
   for (const a of document.querySelectorAll('nav a')) {
     const active = home ? byId('sales-link').hash : ['pay','order'].includes(view) ? '#orders'
       : view === 'admin' && key === 'reports' ? '#admin/reports' : '#' + view;
@@ -146,9 +160,13 @@ function route() {
     return;
   }
   if (view === 'control') controllerPage();
-  else if (view === 'admin') adminPage(key);
+  else if (view === 'admin') adminPage(demoMode ? key : 'reports');
   else if (view === 'orders') orderList();
-  else orderPage(visibleOrders().find(o => encodeURIComponent(o.id) === key), view === 'pay');
+  else {
+    const order = visibleOrders().find(o => encodeURIComponent(o.id) === key);
+    if (!demoMode && (!order || key === refreshOrderId) && validOrderId(key)) retrieveOrder(key);
+    else orderPage(order, view === 'pay');
+  }
   page.focus({preventScroll: true});
   window.scrollTo(0,0);
 }
@@ -171,7 +189,7 @@ function tick() {
   }
   if (!changed) return;
   saveState();
-  byId('counter').textContent = visibleOrders().filter(o => o.status === 'reserved').length || '';
+  byId('counter').textContent = visibleOrders().filter(o => !o.unapplied && o.status === 'reserved').length || '';
   if (location.hash.startsWith('#ord') || location.hash.startsWith('#pay')) route();
   if (!byId('catalog').hidden && !pending) {
     loadSchedule();
@@ -196,11 +214,10 @@ byId('reset-demo').onclick = async () => {
   location.reload();
 };
 byId('role').onchange = switchWorkspace;
-renderWorkspace();
 byId('reload-schedule').onclick = loadSchedule;
-window.addEventListener('hashchange', route);
+
 window.addEventListener('storage', event => {
-  if (event.key !== storageKey || !demoMode || pending) return;
+  if (event.key !== storageKey || !demoMode || pending || busyOrders.size) return;
   db = readState();
   route();
   if (!byId('catalog').hidden) {
@@ -208,9 +225,21 @@ window.addEventListener('storage', event => {
     if (session) loadHall(session);
   }
 });
-saveState();
-tick();
-route();
-if (!byId('catalog').hidden) loadSchedule();
-setInterval(tick, 1000);
-document.addEventListener('visibilitychange', tick);
+async function start() {
+  if (!demoMode) {
+    byId('catalog').hidden = true;
+    document.querySelector('nav').hidden = true;
+  }
+  await prepareAccount();
+  document.querySelector('nav').hidden = false;
+  byId('catalog').hidden = false;
+  renderWorkspace();
+  window.addEventListener('hashchange', route);
+  saveState();
+  tick();
+  route();
+  if (!byId('catalog').hidden) loadSchedule();
+  setInterval(tick, 1000);
+  document.addEventListener('visibilitychange', tick);
+}
+start();

@@ -17,18 +17,18 @@ try {
   await cp(new URL('fixture.js',import.meta.url), join(ui,'fixture.js'));
   const index = join(ui, 'index.html');
   const html = await readFile(index, 'utf8');
-  for (const mode of ['demo','cgi']) {
+  for (const mode of ['demo','cgi','legacy']) {
     if (mode === 'cgi') {
       const file = join(ui,'api.js');
       const api = await readFile(file,'utf8');
       await writeFile(file,api.replace(/^const demoMode = .*$/m,'const demoMode = false;'));
     }
     await writeFile(index,html.replace('</head>', '<script defer src="checks.js"></script></head>')
-      .replace('<head>', '<head><script src="fixture.js"></script>'));
+      .replace('<head>', '<head><script src="fixture.js"></script><script>legacy = ' + (mode === 'legacy') + ';</script>'));
     const {stdout} = await promisify(execFile)(browser, [
       '--headless','--no-first-run','--disable-gpu','--user-data-dir=' + join(root,mode),
       '--window-size=' + (mode === 'demo' ? '390,844' : '1366,900'),
-      '--virtual-time-budget=9000','--dump-dom',pathToFileURL(index).href,
+      '--virtual-time-budget=18000','--dump-dom',pathToFileURL(index).href,
     ], {windowsHide:true, timeout:45000, maxBuffer:4000000});
     const result = stdout.match(/data-outcome="([^"]+)"/)?.[1];
     assert.equal(result,'PASS', mode + ' ' + (result || stdout.slice(-900)));

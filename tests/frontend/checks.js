@@ -33,9 +33,10 @@ async function refund() {
   click('#agree');
   await delay();
 }
-async function control(code, expected) {
+async function control(code, expected, sessionId = '1') {
   await go('#control');
-  q('input').value = code;
+  q('#page [name=session_id]').value = sessionId;
+  q('#page input').value = code;
   click('form .primary');
   await delay();
   check(page.textContent.includes(expected),expected);
@@ -72,13 +73,14 @@ async function checkDemo() {
   check(q('.download-qr').href.startsWith('data:image/png;base64,'), 'QR download');
   check(document.documentElement.scrollWidth <= innerWidth,'Mobile layout');
   await refund();
-  check(db.orders[0].status === 'paid' && all('.ticket code').length === 2,'Partial refund');
+  check(db.orders[0].status === 'partially_refunded' && all('.ticket code').length === 2,'Partial refund');
   check(all('.ticket-qr').length === 2, 'Cancelled QR still visible');
   await asRole('controller');
   await control('D101-4','аннулирован');
+  await control('D101-5','другой сеанс','2');
   await control('D101-5','разрешён');
   await control('D101-5','уже использован');
-  await asRole('viewer');
+  await asRole('customer');
   await go('#schedule');
   await reserve([4]);
   check(q('[data-seat="5"]').disabled && q('[data-seat="6"]').disabled,'Only refunded seat free');
@@ -101,6 +103,8 @@ async function checkDemo() {
   check(q('.metrics').textContent.includes('900'),'Net sales');
   check(q('.sales-table') && all('.occupancy').length === 2, 'Detailed report');
   const totals = reportData('', '');
+  const filtered = reportData('', '', '1');
+  check(filtered.capacity === 96 && filtered.totals.gross === 0 && filtered.rooms[0].reserved === 3,'Hall filter');
   check(totals.totals.gross === 180000 && totals.totals.refunds === 90000 &&
     totals.totals.visits === 1 && totals.totals.sold === 4, 'Revenue, refunds and visits');
   check(totals.capacity === 336 && totals.occupied === 58, 'Occupancy');
@@ -163,7 +167,7 @@ async function checkDemo() {
   await pay();
   const sale = db.orders[0];
   check(q('.ticket-qr') && sale.status === 'paid', 'Cashier sale');
-  await asRole('viewer');
+  await asRole('customer');
   await go(orderUrl(sale));
   check(!q('.ticket-qr') && !page.textContent.includes(sale.id), 'Viewer sees cashier sale');
   await asRole('cashier');
@@ -176,6 +180,13 @@ async function checkDemo() {
   click('#agree');
   await delay();
   check(db.orders[0].status === 'cancelled','Cashier cancellation');
+  await go('#home');
+  await reserve([4]);
+  click('aside .action');
+  await delay();
+  click('aside button:last-of-type');
+  await delay();
+  check(db.orders[0].unapplied && q('.compensation') && !q('.ticket-qr') && !q('aside .action'), 'Demo compensation');
   await asRole('controller');
   const imageField = q('input[type=file]');
   const files = new DataTransfer();
@@ -193,6 +204,7 @@ async function checkDemo() {
 async function checkCgi() {
   check(q('#role').closest('label').hidden && q('nav a[href="#admin"]').hidden, 'Demo role leaked into CGI');
   check(q('[data-day="2099-12-02"]') && q('[data-session]').textContent.includes('00:15'),'Moscow date');
+  check(role === 'customer','Server identity');
   await reserve([4,5,6]);
   check(posts.length === 1 && posts[0] === 'action=reserve&session_id=1&seat_ids=4,5,6','POST');
   check(!db.orders.length && q('[data-seat="4"]').disabled && selections.size === 2,'Conflict');
@@ -203,27 +215,89 @@ async function checkCgi() {
   check(q('aside .warning') && !q('.ticket'),'Unconfirmed payment');
   click('aside .primary');
   await delay();
-  check(posts[2] === posts[3] && posts[2].startsWith('action=pay&order_id=abc&attempt_id='),'Retry ID');
+  check(posts[2] === posts[3] && posts[2].startsWith('action=pay&order_id=' + testUUID + '&attempt_id='),'Retry ID');
   check(q('aside .warning') && !q('.ticket') && db.orders[0].declined,'Declined payment');
   click('aside .primary');
   await delay();
   check(posts[4] !== posts[3] && all('.ticket').length === 2,'New attempt');
   check(decodeTicketImage(q('.ticket-qr')) === 'T5', 'CGI ticket ID');
   await refund();
-  await control('T6','разрешён');
-  check(posts[5] === 'action=refund&ticket_id=T5' && posts[6] === 'action=validate_ticket&ticket_id=T6','Ticket params');
+  check(posts[5] === 'action=refund&ticket_id=T5' && q('.partially_refunded'), 'Partial refund');
+  await go('#orders');
+  q('#page [name=lookup]').value = testUUID;
+  click('#page .lookup button');
+  await delay();
+  check(gets.includes('action=order&order_id=' + testUUID) && all('.ticket-qr').length === 1,'Restore order');
+  await go('#control');
+  check(!q('#page [name=session_id]'),'Customer cannot enter control');
+
   await go('#schedule');
   click('[data-day="2099-12-03"]');
   click('[data-session="2"]');
   await delay();
   check(q('#session-label').textContent.includes('недоступен'),'404');
+  await signOut();
+  click('#account-button');
+  click('#account-switch');
+  q('#account [name=name]').value = 'Иван';
+  q('#account [name=email]').value = 'test@example.org';
+  q('#account [name=password]').value = 'fake-password';
+  click('#account-submit');
+  await delay();
+  const reg = new URLSearchParams(posts.at(-1));
+  check(reg.get('action') === 'register' && reg.get('name') === 'Иван' && !reg.has('role'), 'Register');
+  click('#account-close');
+  await signIn('controller');
+  await control('T6','разрешён');
+  check(posts.at(-1) === 'action=validate_ticket&ticket_id=T6&session_id=1','Ticket params');
+  await signOut();
+  await signIn('admin');
+  q('[name=from]').value = '2026-12-01';
+  q('[name=to]').value = '2026-12-31';
+  q('[name=hall_id]').value = '7';
+  click('.filters .primary');
+  await delay();
+  check(gets.includes('action=reports&date_from=2026-12-01&date_to=2026-12-31&hall_id=7') &&
+    q('.metrics').textContent.includes('50'), 'Server report');
+  await signOut();
+  await signIn('cashier');
+  q('#customer-id').value = '2';
+  click('[data-day="2099-12-02"]');
+  await reserve([5,6]);
+  check(posts.at(-1) === 'action=reserve&session_id=1&seat_ids=5,6&customer_id=2','Cashier request');
+  failedApply = true;
+  await pay();
+  check(q('.compensation') && !q('aside button') && !q('.ticket-qr'), 'Unapplied payment');
+  await signOut();
+  check(!JSON.stringify([localStorage,sessionStorage]).includes('fake-password'), 'Password saved');
+}
+
+async function signOut() {
+  click('#account-button');
+  await delay();
+  check(posts.at(-1) === 'action=logout' && role === 'guest' && !db.orders.length,'Logout');
+}
+async function signIn(who) {
+  click('#account-button');
+  q('#account [name=email]').value = who + '@example.org';
+  q('#account [name=password]').value = 'fake-password';
+  click('#account-submit');
+  await delay();
+  check(role === who && !q('#account').open && !q('#account [name=password]').value, 'Login ' + who);
 }
 
 (async () => {
   try {
     await delay();
     if (demoMode) await checkDemo();
-    else await checkCgi();
+    else if (legacy) {
+      check(role === 'guest' && q('#account-status').textContent.includes('не подключён'), 'Unavailable me');
+      click('[data-session="1"]');
+      await delay();
+      click('[data-seat="5"]');
+      click('#book');
+      check(q('#account').open && !posts.length && !q('#hall').hidden, 'Catalog on old CGI');
+    } else await checkCgi();
     document.body.dataset.outcome ||= 'PASS';
   } catch (e) {
     document.body.dataset.outcome = e.message + ' at ' + e.stack.split('\n')[1] + ' ' + page.textContent.slice(-170);

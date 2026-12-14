@@ -2,12 +2,13 @@
 
 // These are demo workspaces. Permissions for real requests belong to the CGI.
 const workspaces = {
-  viewer: {start: '#home', views: ['home','schedule','orders','order','pay']},
+  guest: {start: '#home', views: ['home','schedule']},
+  customer: {start: '#home', views: ['home','schedule','orders','order','pay']},
   cashier: {start: '#home', views: ['home','schedule','orders','order','pay']},
   controller: {start: '#control', views: ['control']},
   admin: {start: '#admin', views: ['admin']},
 };
-let role = 'viewer';
+let role = demoMode ? 'customer' : 'guest';
 if (demoMode) {
   try {
     const saved = sessionStorage.getItem('cinema.role');
@@ -16,24 +17,23 @@ if (demoMode) {
 }
 
 function canView(view) {
-  if (!demoMode) return view === 'control' || workspaces.viewer.views.includes(view);
   return workspaces[role].views.includes(view);
 }
 
 function visibleOrders() {
   if (role === 'cashier') return db.orders;
-  return role === 'viewer' ? db.orders.filter(order => order.channel !== 'cashier') : [];
+  return role === 'customer' ? db.orders.filter(order => order.channel !== 'cashier') : [];
 }
 
 function cashierLookup() {
   const form = element('form', 'lookup');
-  const label = element('label', '', 'Номер заказа или код билета');
+  const label = element('label', '', demoMode ? 'Номер заказа или код билета' : 'UUID заказа');
   const input = element('input');
   input.required = true;
   input.type = 'search';
   input.autocomplete = 'off';
   input.maxLength = 256;
-  input.placeholder = 'D101 или D101-4';
+  input.placeholder = demoMode ? 'D101 или D101-4' : 'Номер из заказа';
   input.name = 'lookup';
   label.append(input);
   const error = element('p', 'warning');
@@ -43,6 +43,14 @@ function cashierLookup() {
   form.onsubmit = event => {
     event.preventDefault();
     const code = input.value.trim().replace(/^№\s*/, '').toUpperCase();
+    if (!demoMode) {
+      if (!validOrderId(code)) error.textContent = 'Укажите UUID заказа.';
+      else {
+        refreshOrderId = code.toLowerCase();
+        location.hash = '#order/' + refreshOrderId;
+      }
+      return;
+    }
     const order = db.orders.find(o => o.id.toUpperCase() === code ||
       o.tickets.some(t => t.code.toUpperCase() === code));
     if (order) location.hash = orderUrl(order);
@@ -54,8 +62,11 @@ function cashierLookup() {
 function renderWorkspace() {
   const cashier = role === 'cashier';
   document.body.dataset.role = role;
+  byId('customer-field').hidden = !cashier;
+  byId('customer-id').value = cashier && demoMode ? '2' : '';
+  if (!demoMode) renderAccount();
   byId('role').value = role;
-  document.querySelector('.brand').href = workspaces[role].start;
+  document.querySelector('.brand').href = workspaceStart();
   document.querySelector('.hero').hidden = cashier;
   document.querySelector('.cashier-head').hidden = !cashier;
   byId('lookup').replaceChildren();
@@ -66,7 +77,7 @@ function renderWorkspace() {
   byId('schedule-title').textContent = cashier ? 'Выбор сеанса' : 'Афиша и сеансы';
   byId('order-title').textContent = cashier ? 'Заказ зрителя' : 'Выбранные места';
   for (const a of document.querySelectorAll('nav a')) {
-    a.hidden = !canView(a.hash.slice(1).split('/')[0]);
+    a.hidden = !canView(a.hash.slice(1).split('/')[0]) || (!demoMode && a.hash === '#admin');
   }
 }
 
@@ -82,4 +93,8 @@ function switchWorkspace() {
   history.replaceState(null, '', workspaces[role].start);
   route();
   renderSchedule();
+}
+
+function workspaceStart() {
+  return !demoMode && role === 'admin' ? '#admin/reports' : workspaces[role].start;
 }
