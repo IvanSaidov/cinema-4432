@@ -1,6 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(cinema_backend VERSION 0.1.0 LANGUAGES CXX)
+project(
+    cinema_backend
+    VERSION 0.1.0
+    LANGUAGES CXX
+)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,69 +19,89 @@ add_compile_options(
     -Wpedantic
 )
 
-# Apache CGI health check
-
-add_executable(health.cgi
+add_executable(
+    health.cgi
     src/health.cpp
 )
 
-# HTTP module
-
-add_library(cinema_http STATIC
+add_library(
+    cinema_http STATIC
     src/http/request.cpp
 )
 
-target_include_directories(cinema_http PUBLIC
-    include
+target_include_directories(
+    cinema_http PUBLIC include
 )
 
-# Database infrastructure
-
-add_library(cinema_database STATIC
+add_library(
+    cinema_database STATIC
     src/infrastructure/database.cpp
-    src/infrastructure/catalog_repository.cpp
+    src/infrastructure/postgres/postgres_catalog_repository.cpp
 )
 
-target_include_directories(cinema_database PUBLIC
-    include
+target_include_directories(
+    cinema_database PUBLIC include
 )
 
-target_link_libraries(cinema_database PUBLIC
+target_link_libraries(
+    cinema_database PUBLIC
     PostgreSQL::PostgreSQL
-    nlohmann_json::nlohmann_json
 )
 
-# Main CGI application
-
-add_executable(cinema.cgi
+add_executable(
+    cinema.cgi
     src/main.cpp
 )
 
-target_link_libraries(cinema.cgi PRIVATE
+target_link_libraries(
+    cinema.cgi PRIVATE
     cinema_http
     cinema_database
     nlohmann_json::nlohmann_json
 )
 
-# Database health check
-
-add_executable(db-health.cgi
+add_executable(
+    db-health.cgi
     src/db_health.cpp
 )
 
-target_link_libraries(db-health.cgi PRIVATE
+target_link_libraries(
+    db-health.cgi PRIVATE
     cinema_database
     nlohmann_json::nlohmann_json
 )
 
-# Deployment
-
 install(
     TARGETS
-        health.cgi
-        cinema.cgi
-        db-health.cgi
+    health.cgi
+    cinema.cgi
+    db-health.cgi
     RUNTIME DESTINATION .
 )
 
 enable_testing()
+
+add_library(
+    cinema_memory STATIC
+    src/infrastructure/memory/in_memory_catalog_repository.cpp
+)
+
+target_include_directories(
+    cinema_memory PUBLIC include
+)
+
+add_executable(
+    catalog_test
+    tests/unit/catalog_test.cpp
+)
+
+target_link_libraries(
+    catalog_test PRIVATE
+    cinema_memory
+    nlohmann_json::nlohmann_json
+)
+
+add_test(
+    NAME catalog_unit_test
+    COMMAND catalog_test
+)
