@@ -1,0 +1,554 @@
+#include "http/account_actions.hpp"
+
+#include <cstdlib>
+#include <iostream>
+#include <stdexcept>
+
+#include <nlohmann/json.hpp>
+
+#include "http/cookie.hpp"
+#include "http/uuid.hpp"
+#include "http/order_serializer.hpp"
+#include "infrastructure/postgres/postgres_order_repository.hpp"
+#include "http/booking_request.hpp"
+#include "http/checkout_serializer.hpp"
+
+#include "application/services/auth_service.hpp"
+#include "application/services/authorization.hpp"
+#include "application/services/booking_service.hpp"
+
+#include "infrastructure/database.hpp"
+#include "infrastructure/postgres/postgres_auth_repository.hpp"
+#include "infrastructure/postgres/postgres_booking_repository.hpp"
+#include "infrastructure/security/sodium_auth_security.hpp"
+
+namespace http {
+
+namespace {
+
+using json = nlohmann::json;
+
+std::string env(const char* name) {
+    const char* value = std::getenv(name);
+    return value ? value : "";
+}
+
+const char* reason(int status) {
+    switch (status) {
+        case 200: return "OK";
+        case 201: return "Created";
+        case 400: return "Bad Request";
+        case 401: return "Unauthorized";
+        case 403: return "Forbidden";
+        case 404: return "Not Found";
+        case 405: return "Method Not Allowed";
+        case 409: return "Conflict";
+        default: return "Internal Server Error";
+    }
+}
+
+void reply(
+    int status,
+    const json& body,
+    const std::string& cookie = "",
+    const std::string& allow = ""
+) {
+    std::cout
+        << "Status: " << status << " "
+        << reason(status) << "\r\n"
+        << "Content-Type: application/json; charset=UTF-8\r\n"
+        << "Cache-Control: no-store\r\n";
+
+    if (!cookie.empty()) {
+        std::cout << "Set-Cookie: " << cookie << "\r\n";
+    }
+
+    if (!allow.empty()) {
+        std::cout << "Allow: " << allow << "\r\n";
+    }
+
+    std::cout << "\r\n" << body.dump(4) << '\n';
+}
+
+void success(
+    const std::string& action,
+    const json& data,
+    int status = 200,
+    const std::string& cookie = ""
+) {
+    reply(status, {
+        {"success", true},
+        {"action", action},
+        {"data", data}
+    }, cookie);
+}
+
+void failure(
+    int status,
+    const std::string& code,
+    const std::string& message
+) {
+    reply(status, {
+        {"success", false},
+        {"code", code},
+        {"error", message}
+    });
+}
+
+const std::string& requireField(
+    const Request& request,
+    const std::string& name
+) {
+    auto it = request.params.find(name);
+
+    if (it == request.params.end() || it->second.empty()) {
+        throw RequestError(
+            400,
+            "Missing parameter: " + name
+        );
+    }
+
+    return it->second;
+}
+
+const char* roleName(domain::UserRole role) {
+    using domain::UserRole;
+
+    switch (role) {
+        case UserRole::Customer: return "customer";
+        case UserRole::Cashier: return "cashier";
+        case UserRole::Controller: return "controller";
+        case UserRole::Admin: return "admin";
+    }
+
+    throw std::runtime_error("Unknown user role");
+}
+
+json userJson(const domain::User& user) {
+    return {
+        {"id", user.id},
+        {"name", user.name},
+        {"role", roleName(user.role)}
+    };
+}
+
+void bookingFailure(domain::BookingError error) {
+    using domain::BookingError;
+
+    switch (error) {
+        case BookingError::InvalidSessionId:
+        case BookingError::InvalidSeatId:
+        case BookingError::EmptySeatSelection:
+            return failure(
+                400, "INVALID_PARAMETER",
+                "Invalid booking parameters"
+            );
+
+        case BookingError::DuplicateSeat:
+            return failure(
+                400, "DUPLICATE_SEAT",
+                "Duplicate seat"
+            );
+
+        case BookingError::SessionNotFound:
+            return failure(
+                404, "SESSION_NOT_FOUND",
+                "Session not found"
+            );
+
+        case BookingError::SessionAlreadyStarted:
+            return failure(
+                409, "SESSION_ALREADY_STARTED",
+                "Session already started"
+            );
+
+        case BookingError::SeatNotFound:
+            return failure(
+                404, "SEAT_NOT_FOUND",
+                "Seat not found"
+            );
+
+        case BookingError::SeatUnavailable:
+            return failure(
+                409, "SEAT_UNAVAILABLE",
+                "Seat unavailable"
+            );
+    }
+}
+
+}
+
+bool handleAccountAction(
+    const Request& request,
+    const std::string& action
+) {
+    if (
+        action != "register" &&
+        action != "login" &&
+        action != "logout" &&
+        action != "me" &&
+        action != "reserve" &&
+        action != "order" &&
+        action != "cancel"
+    ) {
+        return false;
+    }
+
+    const std::string method =
+        (action == "me" || action == "order") ? "GET" : "POST";
+
+    if (request.method != method) {
+        reply(405, {
+            {"success", false},
+            {"code", "METHOD_NOT_ALLOWED"},
+            {"error", "Method not allowed"}
+        }, "", method);
+
+        return true;
+    }
+
+    // Only the configured origin may perform mutations.
+    auto origin = env("CINEMA_ORIGIN");
+
+    if (origin.empty()) {
+        origin = "http://127.0.0.1:8081";
+    }
+
+    if (
+        method == "POST" &&
+        env("HTTP_ORIGIN") != origin
+    ) {
+        failure(403, "FORBIDDEN", "Invalid request origin");
+        return true;
+    }
+
+    const bool secure = origin.rfind("https://", 0) == 0;
+
+    try {
+        infrastructure::Database database;
+
+        infrastructure::postgres::
+            PostgresAuthRepository repository(database);
+
+        infrastructure::security::
+            SodiumAuthSecurity security;
+
+        application::services::
+            AuthService auth(repository, security);
+
+        auto token = getSessionCookie(
+            env("HTTP_COOKIE")
+        );
+
+        if (action == "register") {
+
+            const auto email =
+                requireField(request, "email");
+
+            const auto password =
+                requireField(request, "password");
+
+            const auto name =
+                requireField(request, "name");
+
+            if (
+                email.size() > 254 ||
+                email.find('@') == std::string::npos ||
+                password.size() < 8 ||
+                password.size() > 1024 ||
+                name.size() > 200
+            ) {
+                failure(
+                    400, "INVALID_PARAMETER",
+                    "Invalid registration data"
+                );
+
+                return true;
+            }
+
+            auto hash =
+                infrastructure::security::
+                    Crypto::hashPassword(password);
+
+            int id = repository.registerCustomer(
+                email, hash, name
+            );
+
+            success(action, {
+                {"id", id},
+                {"name", name},
+                {"role", "customer"}
+            }, 201);
+
+            return true;
+        }
+
+        if (action == "login") {
+
+            auto session = auth.login(
+                requireField(request, "email"),
+                requireField(request, "password")
+            );
+
+            if (!session) {
+                failure(
+                    401, "INVALID_CREDENTIALS",
+                    "Invalid email or password"
+                );
+
+                return true;
+            }
+
+            success(
+                action,
+                userJson(session->user),
+                200,
+                makeSessionCookie(session->token, secure)
+            );
+
+            return true;
+        }
+
+        if (action == "logout") {
+
+            if (token) {
+                auth.logout(*token);
+            }
+
+            success(
+                action,
+                {{"logged_out", true}},
+                200,
+                clearSessionCookie(secure)
+            );
+
+            return true;
+        }
+
+        auto user = token
+            ? auth.authenticate(*token)
+            : std::nullopt;
+
+        if (!user) {
+            failure(
+                401, "UNAUTHORIZED",
+                "Authentication required"
+            );
+
+            return true;
+        }
+
+        if (action == "me") {
+            success(action, userJson(*user));
+            return true;
+        }
+
+        if (action == "order" || action == "cancel") {
+
+            const auto orderId =
+                requireField(request, "order_id");
+
+            if (!isValidUuid(orderId)) {
+                failure(
+                    400, "INVALID_PARAMETER",
+                    "Invalid order identifier"
+                );
+                return true;
+            }
+
+            infrastructure::postgres::
+                PostgresOrderRepository orders(
+                    database,
+                    user->id
+                );
+
+            if (action == "order") {
+
+                auto order = orders.getOrder(orderId);
+
+                if (!order) {
+                    failure(
+                        404, "ORDER_NOT_FOUND",
+                        "Order not found"
+                    );
+                    return true;
+                }
+
+                success(
+                    action,
+                    serializeStoredOrder(*order)
+                );
+
+                return true;
+            }
+
+            if (!application::services::
+                    Authorization::canBook(*user)) {
+                failure(
+                    403, "FORBIDDEN",
+                    "Cancellation forbidden"
+                );
+                return true;
+            }
+
+            auto status = orders.cancelOrder(orderId);
+
+            if (status == "expired") {
+                failure(
+                    409, "RESERVATION_EXPIRED",
+                    "Reservation expired"
+                );
+                return true;
+            }
+
+            if (status != "cancelled") {
+                throw std::runtime_error(
+                    "Unexpected cancellation status"
+                );
+            }
+
+            success(action, {
+                {"id", orderId},
+                {"status", status}
+            });
+
+            return true;
+        }
+
+        if (action == "reserve") {
+
+            if (!application::services::
+                    Authorization::canBook(*user)) {
+                failure(
+                    403, "FORBIDDEN",
+                    "Booking is forbidden"
+                );
+
+                return true;
+            }
+
+            std::optional<int> customerId;
+
+            if (request.params.count("customer_id")) {
+
+                if (user->role != domain::UserRole::Cashier) {
+                    failure(
+                        403, "FORBIDDEN",
+                        "Only cashier may specify customer"
+                    );
+
+                    return true;
+                }
+
+                customerId = request.requirePositiveInt(
+                    "customer_id"
+                );
+            }
+
+            auto bookingRequest =
+                parseBookingRequest(request);
+
+            infrastructure::postgres::
+                PostgresBookingRepository bookingRepository(
+                    database,
+                    user->id,
+                    customerId
+                );
+
+            application::services::
+                BookingService booking(bookingRepository);
+
+            auto result = booking.reserve(bookingRequest);
+
+            if (auto* order =
+                    std::get_if<domain::Order>(&result)) {
+
+                success(action, toJson(*order), 201);
+
+            } else {
+
+                bookingFailure(
+                    std::get<domain::BookingError>(result)
+                );
+            }
+
+            return true;
+        }
+
+    } catch (const RequestError& error) {
+
+        failure(
+            error.status,
+            "INVALID_PARAMETER",
+            error.what()
+        );
+
+    } catch (const infrastructure::DatabaseError& error) {
+
+        if (
+            error.sqlState() == "P0002" &&
+            (action == "order" || action == "cancel")
+        ) {
+
+            failure(
+                404, "ORDER_NOT_FOUND",
+                "Order not found"
+            );
+
+        } else if (
+            error.sqlState() == "P0001" &&
+            action == "cancel"
+        ) {
+
+            failure(
+                409, "ORDER_ALREADY_PAID",
+                "Paid order requires refund"
+            );
+
+        } else if (error.sqlState() == "42501") {
+
+            failure(403, "FORBIDDEN", "Access denied");
+
+        } else if (
+            error.sqlState() == "23505" &&
+            action == "register"
+        ) {
+
+            failure(
+                409, "REGISTRATION_CONFLICT",
+                "Account already exists"
+            );
+
+        } else if (
+            error.sqlState() == "22023" ||
+            error.sqlState() == "23514"
+        ) {
+
+            failure(
+                400, "INVALID_PARAMETER",
+                "Invalid input data"
+            );
+
+        } else {
+
+            std::cerr << "Database SQLSTATE: "
+                      << error.sqlState() << '\n';
+
+            failure(
+                500, "INTERNAL_ERROR",
+                "Database operation failed"
+            );
+        }
+
+    } catch (const std::exception&) {
+
+        failure(
+            500, "INTERNAL_ERROR",
+            "Internal server error"
+        );
+    }
+
+    return true;
+}
+
+}

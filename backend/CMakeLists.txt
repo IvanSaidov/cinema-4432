@@ -287,3 +287,23 @@ add_test(
     NAME checkout_serializer_unit_test
     COMMAND checkout_serializer_test
 )
+
+target_sources(
+    cinema_database PRIVATE
+    src/infrastructure/postgres/postgres_auth_repository.cpp
+)
+
+target_sources(
+    cinema.cgi PRIVATE
+    src/http/account_actions.cpp
+)
+
+target_link_libraries(
+    cinema.cgi PRIVATE
+    cinema_security
+)
+
+target_sources(
+    cinema_database PRIVATE
+    src/infrastructure/postgres/postgres_order_repository.cpp
+)

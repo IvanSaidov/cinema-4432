@@ -1,5 +1,7 @@
 #include <iostream>
 
+#include "http/account_actions.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include "http/request.hpp"
@@ -91,6 +93,10 @@ int main() {
             actionIt == request.params.end()
                 ? "validate"
                 : actionIt->second;
+
+	if (http::handleAccountAction(request, action)) {
+    	    return 0;
+	}
 
         if (action == "validate") {
 
