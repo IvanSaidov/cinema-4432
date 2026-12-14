@@ -219,6 +219,26 @@ int PostgresAdminRepository::moveSession(
     ));
 }
 
+int PostgresAdminRepository::deleteFilm(int filmId) {
+    return readId(database_.query(
+        "SELECT cinema.delete_film($1::integer, $2::integer)",
+        {
+            std::to_string(actorId_),
+            std::to_string(filmId)
+        }
+    ));
+}
+
+int PostgresAdminRepository::deleteSession(int sessionId) {
+    return readId(database_.query(
+        "SELECT cinema.delete_session($1::integer, $2::integer)",
+        {
+            std::to_string(actorId_),
+            std::to_string(sessionId)
+        }
+    ));
+}
+
 nlohmann::json PostgresAdminRepository::getReports(
     const std::string& dateFrom,
     const std::string& dateTo,

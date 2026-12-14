@@ -192,6 +192,7 @@ bool handleAccountAction(
         action != "reserve" &&
         action != "order" &&
         action != "orders" &&
+        action != "find_customer" &&
         action != "cancel" &&
         !isAdminAction(action) &&
         !isCheckoutAction(action)
@@ -203,6 +204,7 @@ bool handleAccountAction(
         (action == "me" ||
          action == "order" ||
          action == "orders" ||
+         action == "find_customer" ||
          isAdminReadAction(action)) ? "GET" : "POST";
 
     if (request.method != method) {
@@ -378,6 +380,79 @@ bool handleAccountAction(
                     request, action, *user, database
                 )
             );
+
+            return true;
+        }
+
+        if (action == "find_customer") {
+
+            if (user->role != domain::UserRole::Cashier) {
+                failure(
+                    403, "FORBIDDEN",
+                    "Cashier privileges required"
+                );
+                return true;
+            }
+
+            const auto email =
+                requireField(request, "email");
+
+            if (
+                email.size() > 254 ||
+                email.find('@') == std::string::npos
+            ) {
+                failure(
+                    400, "INVALID_PARAMETER",
+                    "Invalid email"
+                );
+                return true;
+            }
+
+            auto result = database.query(
+                "SELECT cinema.find_customer($1::integer, $2::text)",
+                {
+                    std::to_string(user->id),
+                    email
+                }
+            );
+
+            if (PQntuples(result.get()) != 1) {
+                throw std::runtime_error(
+                    "Unexpected customer lookup result"
+                );
+            }
+
+            if (PQgetisnull(result.get(), 0, 0)) {
+                failure(
+                    404, "CUSTOMER_NOT_FOUND",
+                    "Customer not found"
+                );
+                return true;
+            }
+
+            auto customer = nlohmann::json::parse(
+                PQgetvalue(result.get(), 0, 0)
+            );
+
+            if (customer.is_null()) {
+                failure(
+                    404, "CUSTOMER_NOT_FOUND",
+                    "Customer not found"
+                );
+                return true;
+            }
+
+            if (!customer.is_object()) {
+                throw std::runtime_error(
+                    "Invalid customer lookup result"
+                );
+            }
+
+            success(action, {
+                {"id", customer.at("id")},
+                {"name", customer.at("name")},
+                {"email", customer.at("email")}
+            });
 
             return true;
         }
@@ -576,6 +651,18 @@ bool handleAccountAction(
     } catch (const infrastructure::DatabaseError& error) {
 
         const auto& state = error.sqlState();
+
+        if (
+            (action == "delete_film" ||
+             action == "delete_session") &&
+            (state == "23503" || state == "P0001")
+        ) {
+            failure(
+                409, "OBJECT_IN_USE",
+                "Object cannot be deleted in its current state"
+            );
+            return true;
+        }
 
         if (isCheckoutAction(action)) {
             if (state == "CP001") {

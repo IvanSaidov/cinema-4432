@@ -133,7 +133,9 @@ bool isAdminAction(
         action == "save_hall" ||
         action == "add_seat" ||
         action == "create_session" ||
-        action == "move_session";
+        action == "move_session" ||
+        action == "delete_film" ||
+        action == "delete_session";
 }
 
 nlohmann::json executeAdminAction(
@@ -220,6 +222,24 @@ nlohmann::json executeAdminAction(
             request.requirePositiveInt("session_id"),
             startsAt(request),
             price(request)
+        );
+
+        return {{"id", id}};
+    }
+
+    if (action == "delete_film") {
+
+        int id = repository.deleteFilm(
+            request.requirePositiveInt("film_id")
+        );
+
+        return {{"id", id}};
+    }
+
+    if (action == "delete_session") {
+
+        int id = repository.deleteSession(
+            request.requirePositiveInt("session_id")
         );
 
         return {{"id", id}};

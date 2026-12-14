@@ -52,6 +52,10 @@ public:
         const std::string& price
     );
 
+    int deleteFilm(int filmId);
+
+    int deleteSession(int sessionId);
+
     nlohmann::json getReports(
         const std::string& dateFrom,
         const std::string& dateTo,
