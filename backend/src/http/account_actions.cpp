@@ -8,6 +8,7 @@
 
 #include "http/cookie.hpp"
 #include "http/admin_actions.hpp"
+#include "http/checkout_actions.hpp"
 #include "http/uuid.hpp"
 #include "http/order_serializer.hpp"
 #include "infrastructure/postgres/postgres_order_repository.hpp"
@@ -191,7 +192,8 @@ bool handleAccountAction(
         action != "reserve" &&
         action != "order" &&
         action != "cancel" &&
-        !isAdminAction(action)
+        !isAdminAction(action) &&
+        !isCheckoutAction(action)
     ) {
         return false;
     }
@@ -344,6 +346,16 @@ bool handleAccountAction(
 
         if (action == "me") {
             success(action, userJson(*user));
+            return true;
+        }
+
+        if (isCheckoutAction(action)) {
+            success(
+                action,
+                executeCheckoutAction(
+                    request, action, *user, database
+                )
+            );
             return true;
         }
 
@@ -500,6 +512,10 @@ bool handleAccountAction(
             return true;
         }
 
+    } catch (const CheckoutActionError& error) {
+
+        failure(error.status, error.code, error.what());
+
     } catch (const RequestError& error) {
 
         failure(
@@ -509,6 +525,55 @@ bool handleAccountAction(
         );
 
     } catch (const infrastructure::DatabaseError& error) {
+
+        const auto& state = error.sqlState();
+
+        if (isCheckoutAction(action)) {
+            if (state == "CP001") {
+                failure(409, "PAYMENT_CONFLICT", "Payment conflict");
+                return true;
+            }
+
+            if (state == "CR001") {
+                failure(409, "SESSION_ALREADY_STARTED", "Refund period ended");
+                return true;
+            }
+
+            if (state == "CT001") {
+                failure(400, "INVALID_PARAMETER", "Invalid ticket");
+                return true;
+            }
+
+            if (state == "CT002") {
+                failure(404, "TICKET_NOT_FOUND", "Ticket not found");
+                return true;
+            }
+
+            if (state == "CT003") {
+                failure(409, "TICKET_ALREADY_USED", "Ticket already used");
+                return true;
+            }
+
+            if (state == "CT004") {
+                failure(409, "TICKET_CANCELLED", "Ticket cancelled");
+                return true;
+            }
+
+            if (state == "CT005") {
+                failure(409, "REFUND_PENDING", "Refund pending");
+                return true;
+            }
+
+            if (state == "CT006") {
+                failure(409, "TICKET_SESSION_MISMATCH", "Wrong session");
+                return true;
+            }
+
+            if (state == "P0001" || state == "23505") {
+                failure(409, "INVALID_STATE", "Operation conflicts with current state");
+                return true;
+            }
+        }
 
         if (
             error.sqlState() == "P0002" &&
@@ -595,7 +660,7 @@ bool handleAccountAction(
         ) {
 
             failure(
-                409, "REGISTRATION_CONFLICT",
+                409, "EMAIL_ALREADY_EXISTS",
                 "Account already exists"
             );
 
