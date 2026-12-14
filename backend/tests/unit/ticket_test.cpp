@@ -176,8 +176,9 @@ int main() {
         );
 
         check(
-            refund.orderStatus == OrderStatus::Paid,
-            "Partially refunded order remains paid"
+            refund.orderStatus ==
+                OrderStatus::PartiallyRefunded,
+            "Partially refunded order status"
         );
 
         check(
@@ -246,8 +247,8 @@ int main() {
 
         check(
             firstRefund.orderStatus ==
-                OrderStatus::Paid,
-            "Order remains paid after first refund"
+                OrderStatus::PartiallyRefunded,
+            "Order remains refunded  after first refund"
         );
 
         auto lastRefund = std::get<RefundReceipt>(

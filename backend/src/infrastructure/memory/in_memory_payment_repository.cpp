@@ -60,6 +60,7 @@ InMemoryBookingRepository::confirmPayment(
     switch (order->status) {
 
         case OrderStatus::Paid:
+        case OrderStatus::PartiallyRefunded:
         case OrderStatus::Refunded:
             return CheckoutError::OrderAlreadyPaid;
 

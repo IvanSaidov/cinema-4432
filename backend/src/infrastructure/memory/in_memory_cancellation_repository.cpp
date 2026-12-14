@@ -37,6 +37,7 @@ InMemoryBookingRepository::cancelOrder(
             return *order;
 
         case OrderStatus::Paid:
+        case OrderStatus::PartiallyRefunded:
         case OrderStatus::Refunded:
             return CancellationError::OrderAlreadyPaid;
 

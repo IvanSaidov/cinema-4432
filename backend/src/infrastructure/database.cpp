@@ -1,7 +1,5 @@
 #include "infrastructure/database.hpp"
 
-#include <stdexcept>
-
 namespace infrastructure {
 
 Database::Database()
@@ -11,49 +9,75 @@ Database::Database()
     )
 {
     if (!connection_) {
-        throw std::runtime_error(
-            "Cannot allocate PostgreSQL connection"
+        throw DatabaseError(
+            "Cannot allocate PostgreSQL connection",
+            ""
         );
     }
 
-    if (PQstatus(connection_.get()) != CONNECTION_OK) {
-        throw std::runtime_error(
-            PQerrorMessage(connection_.get())
+    if (
+        PQstatus(connection_.get()) != CONNECTION_OK
+    ) {
+        throw DatabaseError(
+            PQerrorMessage(connection_.get()),
+            ""
         );
     }
 
-    if (PQsetClientEncoding(
-            connection_.get(), "UTF8") != 0) {
-        throw std::runtime_error(
-            "Cannot set PostgreSQL client encoding"
+    if (
+        PQsetClientEncoding(
+            connection_.get(),
+            "UTF8"
+        ) != 0
+    ) {
+        throw DatabaseError(
+            "Cannot set PostgreSQL client encoding",
+            ""
         );
     }
 }
 
-QueryResult Database::validateResult(PGresult* raw) {
+QueryResult Database::validateResult(
+    PGresult* raw
+) {
     QueryResult result(raw, &PQclear);
 
     if (!result) {
-        throw std::runtime_error(
-            PQerrorMessage(connection_.get())
+        throw DatabaseError(
+            PQerrorMessage(connection_.get()),
+            ""
         );
     }
 
     auto status = PQresultStatus(result.get());
 
-    if (status != PGRES_TUPLES_OK &&
-        status != PGRES_COMMAND_OK) {
-        throw std::runtime_error(
-            PQresultErrorMessage(result.get())
+    if (
+        status != PGRES_TUPLES_OK &&
+        status != PGRES_COMMAND_OK
+    ) {
+        const char* sqlState =
+            PQresultErrorField(
+                result.get(),
+                PG_DIAG_SQLSTATE
+            );
+
+        throw DatabaseError(
+            PQresultErrorMessage(result.get()),
+            sqlState ? sqlState : ""
         );
     }
 
     return result;
 }
 
-QueryResult Database::query(const std::string& sql) {
+QueryResult Database::query(
+    const std::string& sql
+) {
     return validateResult(
-        PQexec(connection_.get(), sql.c_str())
+        PQexec(
+            connection_.get(),
+            sql.c_str()
+        )
     );
 }
 

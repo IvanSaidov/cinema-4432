@@ -108,7 +108,7 @@ InMemoryBookingRepository::refundTicket(
     auto newOrderStatus =
         allRefunded
             ? OrderStatus::Refunded
-            : OrderStatus::Paid;
+            : OrderStatus::PartiallyRefunded;
 
     Refund refund{
         "test-refund-" +

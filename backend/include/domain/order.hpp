@@ -17,6 +17,7 @@ enum class OrderStatus {
     Paid,
     Cancelled,
     Expired,
+    PartiallyRefunded,
     Refunded
 };
 

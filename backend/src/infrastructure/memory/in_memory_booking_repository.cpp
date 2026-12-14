@@ -42,8 +42,10 @@ bool InMemoryBookingRepository::isSeatReserved(
                 return true;
             }
 
-            if (order.status == OrderStatus::Paid) {
-
+            if (
+                order.status == OrderStatus::Paid ||
+                order.status == OrderStatus::PartiallyRefunded
+            ) {
                 auto ticket = std::find_if(
                     tickets_.begin(),
                     tickets_.end(),
@@ -152,7 +154,10 @@ InMemoryBookingRepository::reserve(
     order.status = OrderStatus::Reserved;
 
     order.createdAt = now;
-    order.expiresAt = now + reservationDuration;
+    order.expiresAt = std::min(
+        now + reservationDuration,
+        session->startsAt
+    );
 
     order.totalAmount = 0;
 

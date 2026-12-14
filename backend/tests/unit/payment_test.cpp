@@ -291,6 +291,12 @@ int main() {
             booking.reserve({2, {1}})
         );
 
+	check(
+    	    startingOrder.expiresAt ==
+        	startingOrder.createdAt + 10min,
+    	    "Reservation limited by session start"
+	);
+
         now += 10min;
 
         check(
@@ -301,7 +307,7 @@ int main() {
                     60000,
                     PaymentStatus::Succeeded
                 }),
-                CheckoutError::SessionAlreadyStarted
+                CheckoutError::ReservationExpired
             ),
             "Payment after session start rejected"
         );
