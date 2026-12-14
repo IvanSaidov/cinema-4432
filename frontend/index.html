@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Киноцентр — афиша и сеансы</title>
+<link rel="stylesheet" href="cinema.css">
+<link rel="stylesheet" href="pages.css">
+<script defer src="api.js"></script>
+<script defer src="demo.js"></script>
+<script defer src="catalog.js"></script>
+<script defer src="orders.js"></script>
+<script defer src="admin.js"></script>
+<script defer src="app.js"></script>
+
+</head>
+<body id="top">
+<header class="site-header">
+  <div class="shell">
+    <a class="brand" href="#home"><span class="brand-mark" aria-hidden="true"></span>Киноцентр</a>
+    <nav aria-label="Разделы сайта">
+      <a href="#schedule">Афиша</a>
+      <a href="#orders">Мои заказы <span id="counter"></span></a>
+      <a href="#control">Контролёр</a>
+      <a href="#admin" data-demo>Управление</a>
+    </nav>
+    <span id="mode" class="badge"></span>
+  </div>
+</header>
+<main class="shell">
+  <div id="catalog">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <h1 id="hero-title">Киноцентр</h1>
+        <div class="hero-meta" id="featured"></div>
+        <a class="action" href="#schedule">Выбрать сеанс <span aria-hidden="true">↓</span></a>
+      </div>
+    </section>
+    <section class="schedule" id="schedule" aria-labelledby="schedule-title">
+      <div class="section-head">
+        <h2 id="schedule-title">Афиша и сеансы</h2>
+        <div id="dates" class="tabs" role="group" aria-label="Дата сеанса"></div>
+      </div>
+      <p id="schedule-status" class="status" role="status"></p>
+      <button id="reload-schedule" class="action" type="button" hidden>Повторить загрузку</button>
+      <div id="films" class="films"></div>
+    </section>
+    <div id="booking" class="booking">
+      <section class="panel" aria-labelledby="map-title">
+        <h2 id="map-title" tabindex="-1">Схема зала</h2>
+        <p class="muted" id="session-label">Выберите сеанс в расписании.</p>
+        <div id="hall" hidden>
+          <div class="screen">Экран</div>
+          <div id="map" class="map" role="group" aria-label="Места в зале"></div>
+          <div class="legend">
+            <span><i class="swatch" aria-hidden="true"></i>Свободно</span>
+            <span><i class="swatch selected" aria-hidden="true"></i>Выбрано</span>
+            <span><i class="swatch held" aria-hidden="true"></i>В резерве</span>
+            <span><i class="swatch occupied" aria-hidden="true"></i>Занято</span>
+          </div>
+        </div>
+      </section>
+      <section class="panel" aria-labelledby="order-title">
+        <h2 id="order-title">Выбранные места</h2>
+        <p class="muted" id="order-info">Сначала выберите сеанс.</p>
+        <ul id="items" aria-label="Места в заказе"></ul>
+        <div class="total"><span>Итого</span><strong id="total">0 ₽</strong></div>
+        <button class="primary" id="book" type="button" disabled>Забронировать</button>
+        <p class="muted status">Резерв на 15 минут. Время сеансов указано по Москве.</p>
+        <p class="status" id="status" role="status"></p>
+      </section>
+    </div>
+  </div>
+  <section id="page" hidden tabindex="-1"></section>
+</main>
+<footer class="site-footer"><div class="shell split"><span>Киноцентр · учебный проект</span>
+  <button id="reset-demo" type="button" data-demo>Сбросить демоданные</button><a id="switch-mode" href="?demo=1">Открыть демоверсию</a></div></footer>
+<dialog id="confirm">
+  <form method="dialog" class="stack">
+    <h2 id="question"></h2>
+    <p id="details" class="muted"></p>
+    <div class="actions"><button value="no" autofocus>Назад</button><button class="primary" value="yes" id="agree">Подтвердить</button></div>
+  </form>
+</dialog>
+</body>
+</html>

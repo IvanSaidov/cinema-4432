@@ -1,0 +1,212 @@
+'use strict';
+
+const labels = {
+  reserved: 'В резерве', paid: 'Оплачен', expired: 'Резерв истёк',
+  cancelled: 'Заказ отменён', refunded: 'Возврат выполнен',
+};
+const seatLabel = place => 'Ряд ' + place.row + ', место ' + place.number;
+const rubles = cents => cents == null ? 'Уточняется' : money.format(cents / 100);
+const orderUrl = order => '#order/' + encodeURIComponent(order.id);
+
+function countdown(expires) {
+  const seconds = Math.max(0, Math.ceil((expires - Date.now()) / 1000));
+  return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
+}
+
+function orderBadge(order) {
+  const status = element('span', 'badge ' + order.status, labels[order.status]);
+  if (order.status === 'reserved') {
+    const clock = element('time', '', countdown(order.expires));
+    clock.dataset.expires = order.expires;
+    status.append('  ', clock);
+  }
+  return status;
+}
+
+function orderList() {
+  heading('Мои заказы', demoMode ? 'Тестовые заказы в этом браузере' : 'Заказы этой вкладки. Статус по последнему ответу CGI в этой вкладке.');
+  if (!db.orders.length) {
+    page.append(panel('Заказов пока нет', 'Выберите фильм, сеанс и места в зале.'), link('К афише', '#schedule', 'action'));
+  }
+  for (const order of db.orders) {
+    const card = link('', orderUrl(order), 'panel split order-link');
+    const info = element('div');
+    info.append(element('p', 'muted', '№ ' + order.id), element('h2', '', order.show.film.title),
+      element('p', 'muted', sessionDetails(order.show)));
+    card.append(info, orderBadge(order), element('strong', '', rubles(order.total) + '  ›'));
+    page.append(card);
+  }
+}
+
+function sessionDetails(show) {
+  return dateAndTime.format(new Date(show.starts_at)) + ' МСК · ' + show.hall.name;
+}
+
+function orderPage(order, payment = false) {
+  if (!order) return orderList();
+  page.append(link('← Все заказы', '#orders', 'muted'));
+  heading(payment && order.status === 'reserved' ? 'Оплата заказа' : 'Заказ № ' + order.id);
+  const grid = element('div', 'columns');
+  const summary = panel(order.show.film.title, sessionDetails(order.show));
+  const controls = element('aside', 'panel stack');
+  grid.append(summary, controls);
+  page.append(grid);
+  for (const place of order.places) summary.append(element('p', 'seat-line', seatLabel(place) + ' · ' + rubles(place.price)));
+  const total = element('div', 'total');
+  total.append('Итого', element('strong', '', rubles(order.total)));
+  summary.append(total);
+  controls.append(orderBadge(order));
+
+
+  if (order.error) controls.append(element('p', 'warning', order.error));
+  if (busyOrders.has(order.id)) {
+    controls.append(element('p', 'muted', 'Ожидаем ответ…'));
+    return;
+  }
+  if (order.status === 'reserved') {
+    controls.append(element('p', 'muted', 'Оплатите до ' + timeOnly.format(new Date(order.expires)) + ' МСК.'));
+    if (payment) {
+      if (order.declined) {
+        const warning = element('p', 'warning', 'Оплата отклонена. Места остаются в резерве. Повторите попытку до окончания таймера.');
+        warning.role = 'alert';
+        controls.append(warning);
+      }
+      controls.append(element('h3', '', demoMode ? 'Тестовая оплата' : 'Подтверждение оплаты'),
+        element('p', 'muted', demoMode ? 'Списания не будет. Данные карты не требуются.' : 'Сумму заказа подтвердил сервер киноцентра.'));
+      if (Date.parse(order.show.starts_at) > Date.now()) {
+        controls.append(button(order.attempt ? 'Повторить запрос оплаты' : 'Оплатить ' + rubles(order.total),
+          () => updateOrder(order, 'pay'), 'primary'));
+        if (demoMode) controls.append(button('Проверить отказ банка', () => {
+          declineNext = true;
+          updateOrder(order, 'pay');
+        }));
+      } else controls.append(element('p', 'warning', 'Сеанс уже начался.'));
+      controls.append(link('Вернуться к заказу', orderUrl(order), 'muted'));
+    } else {
+      controls.append(link('Перейти к оплате', '#pay/' + encodeURIComponent(order.id), 'action'),
+        button('Отменить заказ', async () => {
+          if (await confirmAction('Отменить заказ?', 'Все выбранные места снова станут доступны.', 'Отменить заказ')) {
+            updateOrder(order, 'cancel');
+          }
+        }));
+    }
+    return;
+  }
+  if (order.status === 'paid' || order.status === 'refunded') {
+    const returned = order.tickets.filter(t => t.status === 'cancelled');
+    if (order.status === 'paid') {
+      controls.append(element('h3', 'success', 'Оплата прошла успешно'),
+        element('p', 'muted', 'Покажите контролёру код каждого действующего билета при входе.'));
+    }
+    if (returned.length) controls.append(element('p', '', 'Возвращено ' +
+      rubles(returned.reduce((sum,t) => sum + t.place.price, 0))));
+    const tickets = element('div', 'tickets');
+    page.append(element('h2', '', 'Электронные билеты'), tickets);
+    for (const ticket of order.tickets) {
+      const stub = panel(order.show.film.title, sessionDetails(order.show));
+      stub.classList.add('ticket');
+      stub.append(element('h3', '', seatLabel(ticket.place)), element('p', 'muted', rubles(ticket.place.price)));
+      if (ticket.status === 'issued') {
+        stub.append(element('small', 'muted', 'Код для входа'), element('code', '', ticket.code));
+        if (Date.parse(order.show.starts_at) > Date.now()) {
+          stub.append(button('Вернуть билет', async () => {
+            if (await confirmAction('Вернуть билет?', seatLabel(ticket.place) + ' · ' + rubles(ticket.place.price) +
+              '. Билет будет аннулирован.', 'Оформить возврат')) updateOrder(order, 'refund', ticket);
+          }));
+        }
+      } else stub.append(element('p', 'muted', ticket.status === 'used' ? 'Проход выполнен' : 'Билет возвращён'));
+      tickets.append(stub);
+    }
+  } else {
+    controls.append(element('p', 'muted', 'Выберите новый сеанс в афише.'), link('К афише', '#schedule', 'action'));
+  }
+}
+
+const busyOrders = new Set();
+
+async function updateOrder(order, action, ticket) {
+  if (busyOrders.has(order.id)) return;
+  if (order.status === 'reserved' && order.expires <= Date.now()) return tick();
+  const originalHash = location.hash;
+  busyOrders.add(order.id);
+  delete order.error;
+  const fields = ticket ? {ticket_id: ticket.code} : {order_id: order.id};
+  if (action === 'pay') {
+    order.declined = false;
+    order.attempt ??= attemptId();
+    fields.attempt_id = order.attempt;
+    saveState();
+  }
+  route();
+  try {
+    const data = await requestApi(action, fields, 'POST');
+    if (action === 'pay') applyPayment(order, data);
+    if (action === 'cancel') {
+      requireResult(data?.id === order.id && data.status === 'cancelled');
+      order.status = 'cancelled';
+    }
+    if (action === 'refund') {
+      requireResult(data?.ticket_id === ticket.code && data.order_id === order.id && data.amount === ticket.place.price &&
+        data.ticket_status === 'cancelled' && ['paid','refunded'].includes(data.order_status));
+      ticket.status = 'cancelled';
+      order.status = data.order_status;
+    }
+  } catch (e) {
+    if (e.code === 'RESERVATION_EXPIRED') order.status = 'expired';
+    if (e.code === 'ORDER_CANCELLED') order.status = 'cancelled';
+    if (ticket && e.code === 'TICKET_ALREADY_USED') ticket.status = 'used';
+    order.error = e.status ? e.message : 'Результат не подтверждён. Уточните статус в кассе.';
+  } finally {
+    busyOrders.delete(order.id);
+    saveState();
+    if (location.hash === originalHash) {
+      if (action === 'pay' && order.status === 'paid') location.hash = orderUrl(order);
+      else route();
+    }
+  }
+}
+
+function controllerPage() {
+  heading('Проверка билетов', 'Введите код с электронного билета. Успешная проверка сразу регистрирует проход.');
+  const form = element('form', 'panel stack narrow');
+  const label = element('label', '', 'Код билета');
+  const input = element('input');
+  input.required = true;
+  input.autocomplete = 'off';
+  input.placeholder = demoMode ? 'Например, D101-4' : 'Код с билета';
+  input.maxLength = 100;
+  label.append(input);
+  const result = element('div');
+  result.role = 'status';
+  const submit = element('button', 'primary', 'Проверить и погасить');
+  form.append(label, submit, result);
+  page.append(form);
+
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (submit.disabled || !input.value.trim()) return;
+    const code = demoMode ? input.value.trim().toUpperCase() : input.value.trim();
+    input.disabled = submit.disabled = true;
+    result.textContent = 'Проверяем билет…';
+    try {
+      const data = await requestApi('validate_ticket', {ticket_id: code}, 'POST');
+      requireResult(data?.id === code && data.status === 'used');
+      const order = db.orders.find(o => o.id === data.order_id);
+      const ticket = order?.tickets.find(t => t.code === code);
+      if (ticket) {
+        ticket.status = 'used';
+        saveState();
+      }
+      const info = ticket ? sessionText(order.show) + ' · ' + seatLabel(ticket.place)
+        : 'Сеанс № ' + data.session_id + ' · ID места ' + data.seat_id;
+      result.replaceChildren(element('h2', 'success', 'Проход разрешён'), element('p', 'muted', info));
+    } catch (e) {
+      result.replaceChildren(element('h2', 'warning', 'Проход не подтверждён'),
+        element('p', '', e.status ? e.message : 'Нет подтверждения от сервера.'));
+    } finally {
+      input.disabled = submit.disabled = false;
+      input.select();
+    }
+  };
+  input.oninput = () => result.replaceChildren();
+}
