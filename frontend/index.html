@@ -114,10 +114,11 @@
     <label>Электронная почта
       <input name="email" type="email" required maxlength="254" autocomplete="username">
     </label>
-    <label>Пароль
-      <input name="password" type="password" required maxlength="1024" autocomplete="current-password" aria-describedby="password-hint">
-      <small id="password-hint" class="muted" hidden>Для пароля из латинских букв и цифр нужно минимум 8 символов.</small>
-    </label>
+    <div>
+      <label for="account-password">Пароль</label>
+      <input id="account-password" name="password" type="password" required maxlength="1024" autocomplete="current-password" aria-describedby="password-hint">
+      <small id="password-hint" role="status" hidden></small>
+    </div>
     <p class="warning" role="alert" id="auth-error"></p>
     <button class="primary" id="account-submit">Войти</button>
     <button type="button" id="account-switch">Создать аккаунт</button>

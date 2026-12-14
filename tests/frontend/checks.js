@@ -239,19 +239,41 @@ async function checkCgi() {
   await signOut();
   click('#account-button');
   click('#account-switch');
-  check(!q('#password-hint').hidden, 'Registration hint');
+  const hint = q('#password-hint');
+  check(!hint.hidden && hint.textContent.includes('8 символов'), 'Registration hint');
   const beforeRegister = posts.length;
   const password = q('#account [name=password]');
+  function typePassword(value) {
+    password.value = value;
+    password.dispatchEvent(new Event('input', {bubbles:true}));
+  }
+  for (const [value, expected] of [['123','ещё 5 символов'], ['123456','ещё 2 символа'],
+    ['1234567','ещё 1 символ.'], ['тес','ещё 2 латинские буквы']]) {
+    typePassword(value);
+    check(hint.textContent.includes(expected) && password.getAttribute('aria-invalid') === 'true',
+      'Live password length hint');
+  }
+  for (const value of ['12345678', 'тест', 'Я'.repeat(512)]) {
+    typePassword(value);
+    check(hint.textContent.includes('подходит') && !password.hasAttribute('aria-invalid'), 'Valid length');
+  }
+  typePassword('');
+  check(hint.textContent.includes('8 символов') && !password.hasAttribute('aria-invalid'), 'Empty password hint');
+  typePassword('123');
+  click('#account-switch');
+  check(hint.hidden && !hint.textContent && !password.value && !password.hasAttribute('aria-invalid'), 'Reset on login');
+  click('#account-switch');
   q('#account [name=email]').value = 'test@example.org';
   q('#account [name=name]').value = 'Я'.repeat(101);
   password.value = 'fake-password';
   click('#account-submit');
   check(posts.length === beforeRegister && q('#auth-error').textContent.includes('200 байт'), 'Name byte limit');
   q('#account [name=name]').value = 'Иван';
-  for (const [value, expected] of [['1234567','короткий'], ['Я'.repeat(513),'длинный']]) {
+  for (const [value, expected] of [['123','ещё 5 символов'], ['1234567','короткий'], ['Я'.repeat(513),'длинный']]) {
     password.value = value;
     click('#account-submit');
-    check(posts.length === beforeRegister && q('#auth-error').textContent.includes(expected),
+    check(posts.length === beforeRegister && hint.textContent.includes(expected) &&
+      document.activeElement === password && !q('#auth-error').textContent,
       'Invalid password must not be sent');
   }
   for (const [email, expected] of [['invalid@example.org','INVALID_PARAMETER'], ['taken@example.org','уже зарегистрирована']]) {

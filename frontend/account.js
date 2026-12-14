@@ -46,10 +46,10 @@ function configureForm(register) {
   byId('account-submit').textContent = register ? 'Зарегистрироваться' : 'Войти';
   byId('account-switch').textContent = register ? 'Уже есть аккаунт' : 'Создать аккаунт';
   byId('name-row').hidden = !register;
-  byId('password-hint').hidden = !register;
   form.elements.namedItem('name').required = register;
   form.elements.password.autocomplete = register ? 'new-password' : 'current-password';
   form.elements.password.value = '';
+  updatePasswordHint();
   byId('auth-error').textContent = '';
 }
 
@@ -65,15 +65,43 @@ function authBusy(busy) {
   byId('account-button').disabled = busy;
 }
 
-// The CGI checks std::string::size() on the decoded UTF-8 fields.
-function registrationError({name, email, password}) {
+// The CGI counts UTF-8 bytes. A Cyrillic letter takes two bytes.
+function updatePasswordHint() {
+  const field = byId('account-password');
+  const hint = byId('password-hint');
+  hint.hidden = !registration;
+  field.removeAttribute('aria-invalid');
+  if (!registration || !field.value) {
+    hint.className = 'muted';
+    hint.textContent = registration ? 'Для пароля из латинских букв и цифр нужно минимум 8 символов.' : '';
+    return !registration;
+  }
+  const size = new TextEncoder().encode(field.value).length;
+  if (size >= 8 && size <= 1024) {
+    hint.className = 'success';
+    hint.textContent = 'Длина пароля подходит.';
+    return true;
+  }
+  field.setAttribute('aria-invalid', 'true');
+  hint.className = 'warning';
+  if (size > 1024) {
+    hint.textContent = 'Пароль слишком длинный. Сократите его до 1024 байт.';
+  } else {
+    const left = 8 - size;
+    const unit = left === 1 ? 'символ' : left < 5 ? 'символа' : 'символов';
+    const letters = left === 1 ? 'латинскую букву' : left < 5 ? 'латинские буквы' : 'латинских букв';
+    hint.textContent = 'Пароль слишком короткий. ' + (size === field.value.length
+      ? `Добавьте ещё ${left} ${unit}.`
+      : `Можно добавить ещё ${left} ${letters}.`);
+  }
+  return false;
+}
+
+function registrationError({name, email}) {
   const encoder = new TextEncoder();
   if (!name) return ['name', 'Введите имя.'];
   if (encoder.encode(name).length > 200) return ['name', 'Сократите имя до 200 байт (до 100 русских букв).'];
   if (encoder.encode(email).length > 254) return ['email', 'Сократите адрес электронной почты до 254 байт.'];
-  const size = encoder.encode(password).length;
-  if (size < 8) return ['password', 'Пароль слишком короткий. Добавьте ещё несколько символов.'];
-  if (size > 1024) return ['password', 'Пароль слишком длинный. Допустимо до 1024 байт.'];
 }
 
 async function submitAccount(event) {
@@ -83,10 +111,16 @@ async function submitAccount(event) {
   const fields = {email:form.elements.email.value.trim(), password:form.elements.password.value};
   if (registration) {
     fields.name = form.elements.namedItem('name').value.trim();
+    const validPassword = updatePasswordHint();
     const problem = registrationError(fields);
     if (problem) {
       byId('auth-error').textContent = problem[1];
       form.elements.namedItem(problem[0]).focus();
+      return;
+    }
+    if (!validPassword) {
+      byId('auth-error').textContent = '';
+      form.elements.password.focus();
       return;
     }
   }
@@ -124,6 +158,7 @@ async function submitAccount(event) {
     byId('auth-error').textContent = message;
   } finally {
     form.elements.password.value = '';
+    updatePasswordHint();
     authBusy(false);
   }
 }
@@ -151,6 +186,11 @@ async function prepareAccount() {
   if (demoMode) return;
   byId('account-button').onclick = () => account ? logout() : openLogin();
   byId('account-form').onsubmit = submitAccount;
+  byId('account-password').oninput = () => {
+    if (!registration) return;
+    byId('auth-error').textContent = '';
+    updatePasswordHint();
+  };
   byId('account-switch').onclick = () => configureForm(!registration);
   byId('account-close').onclick = () => byId('account').close();
   byId('account').oncancel = event => {

@@ -141,4 +141,6 @@ body[data-role="cashier"] .booking { margin-top: 16px; }
 .partially_refunded { background: #313048; color: #d7d1ff; }
 .compensation { background: #4a222b; color: #ffcbcd; }
 #account-close { font-size: 1.4rem; line-height: 1; }
+#password-hint { display: block; margin-top: 6px; font-size: .86rem; line-height: 1.4; }
+#account-password[aria-invalid="true"] { border-color: #ff819a; }
 .filters select { min-height: 46px; }
