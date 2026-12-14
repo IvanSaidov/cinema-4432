@@ -3,6 +3,9 @@ DO $$
 BEGIN
     ASSERT current_user = 'cinema_app';
     ASSERT (SELECT count(*) FROM cinema_dev.films) > 0;
+    ASSERT NOT has_table_privilege('cinema.orders', 'SELECT');
+    ASSERT has_function_privilege('cinema.list_orders(integer)', 'EXECUTE');
+    ASSERT jsonb_typeof(cinema.list_orders((SELECT id FROM cinema.auth_record('buyer@example.test')))) = 'array';
     ASSERT NOT has_table_privilege('cinema.orders', 'INSERT');
     ASSERT NOT has_table_privilege('cinema.tickets', 'UPDATE');
     ASSERT NOT has_table_privilege('cinema.users', 'SELECT');

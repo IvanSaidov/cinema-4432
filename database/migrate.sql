@@ -5,3 +5,4 @@
 \ir migrations/004_refunds_and_admission.sql
 \ir migrations/005_auth_sessions.sql
 \ir migrations/006_final_contract.sql
+\ir migrations/007_order_history.sql
