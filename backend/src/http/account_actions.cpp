@@ -191,6 +191,7 @@ bool handleAccountAction(
         action != "me" &&
         action != "reserve" &&
         action != "order" &&
+        action != "orders" &&
         action != "cancel" &&
         !isAdminAction(action) &&
         !isCheckoutAction(action)
@@ -201,6 +202,7 @@ bool handleAccountAction(
     const std::string method =
         (action == "me" ||
          action == "order" ||
+         action == "orders" ||
          isAdminReadAction(action)) ? "GET" : "POST";
 
     if (request.method != method) {
@@ -377,6 +379,53 @@ bool handleAccountAction(
                 )
             );
 
+            return true;
+        }
+
+        if (action == "orders") {
+
+            if (!application::services::
+                    Authorization::canBook(*user)) {
+                failure(
+                    403, "FORBIDDEN",
+                    "Order history forbidden"
+                );
+                return true;
+            }
+
+            auto result = database.query(
+                "SELECT cinema.list_orders($1::integer)",
+                {std::to_string(user->id)}
+            );
+
+            if (
+                PQntuples(result.get()) != 1 ||
+                PQgetisnull(result.get(), 0, 0)
+            ) {
+                throw std::runtime_error(
+                    "Unexpected order history result"
+                );
+            }
+
+            auto source = nlohmann::json::parse(
+                PQgetvalue(result.get(), 0, 0)
+            );
+
+            if (!source.is_array()) {
+                throw std::runtime_error(
+                    "Invalid order history format"
+                );
+            }
+
+            auto orders = nlohmann::json::array();
+
+            for (const auto& order : source) {
+                orders.push_back(
+                    serializeStoredOrder(order)
+                );
+            }
+
+            success(action, orders);
             return true;
         }
 
