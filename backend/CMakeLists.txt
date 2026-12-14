@@ -327,3 +327,8 @@ target_link_libraries(
     hash_password PRIVATE
     cinema_security
 )
+
+target_sources(
+    cinema.cgi PRIVATE
+    src/http/checkout_actions.cpp
+)
