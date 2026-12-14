@@ -147,3 +147,63 @@ add_test(
     NAME booking_request_unit_test
     COMMAND booking_request_test
 )
+
+target_sources(
+    cinema_memory PRIVATE
+    src/infrastructure/memory/in_memory_payment_repository.cpp
+)
+
+add_executable(
+    payment_test
+    tests/unit/payment_test.cpp
+)
+
+target_link_libraries(
+    payment_test PRIVATE
+    cinema_memory
+)
+
+add_test(
+    NAME payment_unit_test
+    COMMAND payment_test
+)
+
+target_sources(
+    cinema_memory PRIVATE
+    src/infrastructure/memory/in_memory_cancellation_repository.cpp
+)
+
+add_executable(
+    cancellation_test
+    tests/unit/cancellation_test.cpp
+)
+
+target_link_libraries(
+    cancellation_test PRIVATE
+    cinema_memory
+)
+
+add_test(
+    NAME cancellation_unit_test
+    COMMAND cancellation_test
+)
+
+target_sources(
+    cinema_memory PRIVATE
+    src/infrastructure/memory/in_memory_ticket_repository.cpp
+)
+
+add_executable(
+    ticket_test
+    tests/unit/ticket_test.cpp
+)
+
+target_link_libraries(
+    ticket_test PRIVATE
+    cinema_memory
+)
+
+add_test(
+    NAME ticket_unit_test
+    COMMAND ticket_test
+)

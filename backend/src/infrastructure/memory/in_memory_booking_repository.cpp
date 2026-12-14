@@ -21,6 +21,7 @@ bool InMemoryBookingRepository::isSeatReserved(
     int seatId,
     domain::TimePoint now
 ) const {
+    using namespace domain;
 
     for (const auto& order : orders_) {
 
@@ -28,21 +29,36 @@ bool InMemoryBookingRepository::isSeatReserved(
             continue;
         }
 
-        bool active =
-            order.status == domain::OrderStatus::Paid ||
-            (
-                order.status == domain::OrderStatus::Reserved &&
-                order.expiresAt > now
-            );
-
-        if (!active) {
-            continue;
-        }
-
         for (const auto& item : order.items) {
 
-            if (item.seatId == seatId) {
+            if (item.seatId != seatId) {
+                continue;
+            }
+
+            if (
+                order.status == OrderStatus::Reserved &&
+                order.expiresAt > now
+            ) {
                 return true;
+            }
+
+            if (order.status == OrderStatus::Paid) {
+
+                auto ticket = std::find_if(
+                    tickets_.begin(),
+                    tickets_.end(),
+                    [&order, seatId](const Ticket& t) {
+                        return t.orderId == order.id &&
+                               t.seatId == seatId;
+                    }
+                );
+
+                if (
+                    ticket == tickets_.end() ||
+                    ticket->status != TicketStatus::Cancelled
+                ) {
+                    return true;
+                }
             }
         }
     }
