@@ -317,3 +317,13 @@ target_sources(
     cinema.cgi PRIVATE
     src/http/admin_actions.cpp
 )
+
+add_executable(
+    hash_password
+    tools/hash_password.cpp
+)
+
+target_link_libraries(
+    hash_password PRIVATE
+    cinema_security
+)
