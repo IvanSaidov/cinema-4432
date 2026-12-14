@@ -70,6 +70,7 @@ function applyPayment(order, data) {
       return {code: t.id, status: t.status, place};
     });
     order.tickets = tickets;
+    order.paidAt = data.payment.paid_at ?? data.tickets[0]?.issued_at ?? new Date().toISOString();
     order.status = 'paid';
     order.declined = false;
   }

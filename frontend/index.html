@@ -6,11 +6,15 @@
 <title>Киноцентр — афиша и сеансы</title>
 <link rel="stylesheet" href="cinema.css">
 <link rel="stylesheet" href="pages.css">
+<script defer src="vendor/qr.min.js"></script>
 <script defer src="api.js"></script>
 <script defer src="demo.js"></script>
 <script defer src="catalog.js"></script>
 <script defer src="orders.js"></script>
 <script defer src="admin.js"></script>
+<script defer src="tickets.js"></script>
+<script defer src="roles.js"></script>
+<script defer src="reports.js"></script>
 <script defer src="app.js"></script>
 
 </head>
@@ -19,16 +23,31 @@
   <div class="shell">
     <a class="brand" href="#home"><span class="brand-mark" aria-hidden="true"></span>Киноцентр</a>
     <nav aria-label="Разделы сайта">
-      <a href="#schedule">Афиша</a>
-      <a href="#orders">Мои заказы <span id="counter"></span></a>
-      <a href="#control">Контролёр</a>
-      <a href="#admin" data-demo>Управление</a>
+      <a href="#schedule" id="sales-link">Афиша</a>
+      <a href="#orders"><span id="orders-link">Мои заказы</span> <span id="counter"></span></a>
+      <a href="#control">Проверка билетов</a>
+      <a href="#admin">Управление</a>
+      <a href="#admin/reports">Отчёты</a>
     </nav>
-    <span id="mode" class="badge"></span>
+    <div class="role-tools">
+      <span id="mode" class="badge"></span>
+      <label data-demo>Роль
+        <select id="role">
+          <option value="viewer">Зритель</option>
+          <option value="cashier">Кассир</option>
+          <option value="controller">Контролёр</option>
+          <option value="admin">Администратор</option>
+        </select>
+      </label>
+    </div>
   </div>
 </header>
 <main class="shell">
   <div id="catalog">
+    <section class="cashier-head" hidden>
+      <div class="heading"><h1>Касса</h1><p class="muted">Новая продажа или обслуживание заказа зрителя</p></div>
+      <div id="lookup"></div>
+    </section>
     <section class="hero" aria-labelledby="hero-title">
       <div class="hero-copy">
         <h1 id="hero-title">Киноцентр</h1>

@@ -61,3 +61,75 @@ dialog::backdrop { background: #080910ce; }
 }
 
 #reset-demo { padding: 6px 12px; }
+
+.role-tools, .role-tools label { display: flex; gap: 12px; align-items: center; }
+.role-tools { margin-left: auto; flex-wrap: wrap; }
+.role-tools label { font-size: .85rem; gap: 8px; }
+.role-tools select { width: auto; margin: 0; border-radius: 9px; font-size: .91rem; padding: 8px; }
+.role-tools #mode { margin: 0; }
+.site-header .shell { gap: 22px; }
+.cashier-head { display: grid; grid-template-columns: 1fr 1.2fr; gap: 24px; align-items: center; }
+.lookup { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; align-items: end; }
+.lookup .warning { grid-column: 1 / -1; }
+.lookup .primary { width: auto; }
+body[data-role="cashier"] .illustrated { grid-template-columns: 1fr; min-height: 0; }
+body[data-role="cashier"] .poster { display: none; }
+body[data-role="cashier"] .section-head h2 { font-size: 1.55rem; }
+body[data-role="cashier"] .schedule { margin-top: 24px; }
+body[data-role="cashier"] .booking { margin-top: 16px; }
+.ticket-qr { display: block; width: min(100%, 176px); height: auto; margin: 20px 0 6px; image-rendering: pixelated; }
+.ticket.inactive { border-top-color: #555b70; background: var(--panel); }
+.download-qr { color: #ff9bb0; display: block; font-size: .86rem; margin-bottom: 15px; width: fit-content; }
+.download-qr:hover { text-decoration: underline; }
+.ticket code { font-size: 1.25rem; overflow-wrap: anywhere; }
+.qr-upload input { font-size: .88rem; padding: 8px; }
+.qr-upload input::file-selector-button { font: inherit; padding: 8px; border: 0; border-radius: 6px; cursor: pointer; margin-right: 10px; }
+.filters { align-items: end; }
+.filters label { flex: 1 1 170px; }
+.report { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.report h2:not(.panel h2) { margin-top: 12px; }
+.table-wrap { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.sales-table { width: 100%; border-collapse: collapse; font-size: .92rem; font-variant-numeric: tabular-nums; }
+.sales-table th, .sales-table td { text-align: right; padding: 15px 16px; white-space: nowrap; }
+.sales-table thead th { color: var(--muted); font-weight: 500; background: #22242d; }
+.sales-table tbody tr { border-top: 1px solid var(--line); }
+.sales-table th:first-child { text-align: left; }
+.occupancy progress { width: 100%; height: 12px; accent-color: var(--accent); margin: 12px 0 0; }
+.occupancy strong { font-variant-numeric: tabular-nums; }
+@media (max-width: 980px) {
+  .cashier-head { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .site-header .shell { gap: 14px; }
+}
+@media (max-width: 650px) {
+  .role-tools { display: contents; }
+  .role-tools label { order: 4; width: 100%; justify-content: space-between; }
+  .role-tools select { width: auto; flex: 1; }
+  .lookup { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .filters label { flex-basis: 100%; }
+  .filters .primary { width: 100%; }
+  .metrics { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
+  .metrics .panel { padding: 12px; }
+  .metrics .panel h2 { font-size: 1.17rem; }
+  .metrics .panel p { font-size: .83rem; }
+}
+@media print {
+  :root, body, main, #page, .ticket { color-scheme: light; background: white; color: black; }
+  .site-header, .site-footer, #catalog, #page > :not(.tickets), .ticket.inactive,
+  .ticket button, .download-qr { display: none !important; }
+  #page, .tickets { display: block; }
+  main.shell { width: 100%; padding: 0; }
+  .ticket { margin-bottom: 16px; break-inside: avoid; border: 1px solid #444; }
+  .ticket-qr { width: 36mm; }
+  .ticket .muted { color: #222; }
+  .ticket::before { content: "КИНОЦЕНТР"; font-weight: bold; }
+  body[data-demo-mode="true"] .ticket::before { content: "КИНОЦЕНТР · ДЕМО · НЕДЕЙСТВИТЕЛЕН"; }
+}
+
+@media (max-width: 650px) {
+  .sales-table, .sales-table tbody, .sales-table tr, .sales-table th { display: block; }
+  .sales-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sales-table td { display: flex; justify-content: space-between; gap: 8px; padding-block: 6px; }
+  .sales-table td::before { content: attr(data-title); color: var(--muted); }
+  .sales-table tr { padding-bottom: 12px; }
+  .sales-table th:first-child { white-space: normal; }
+}

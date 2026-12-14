@@ -9,7 +9,7 @@ const html = read('index.html')
       (_, asset) => 'url("data:image/webp;base64,' + read(asset, 'base64') + '")');
     return '<style>\n' + css + '</style>';
   })
-  .replace(/<script defer src="([\w.-]+)"><\/script>/g, (_, file) => {
+  .replace(/<script defer src="([\w./-]+)"><\/script>/g, (_, file) => {
     scripts.push('<script>\n' + read(file) + '</script>');
     return '';
   })

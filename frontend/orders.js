@@ -24,15 +24,19 @@ function orderBadge(order) {
 }
 
 function orderList() {
-  heading('Мои заказы', demoMode ? 'Тестовые заказы в этом браузере' : 'Заказы этой вкладки. Статус по последнему ответу CGI в этой вкладке.');
-  if (!db.orders.length) {
+  const cashier = role === 'cashier';
+  const list = visibleOrders();
+  heading(cashier ? 'Все заказы' : 'Мои заказы', demoMode ? 'Тестовые заказы в этом браузере' : 'Статус по последнему ответу CGI в этой вкладке.');
+  if (cashier) page.append(cashierLookup(), link('Новая продажа', '#home', 'action'));
+  if (!list.length) {
     page.append(panel('Заказов пока нет', 'Выберите фильм, сеанс и места в зале.'), link('К афише', '#schedule', 'action'));
   }
-  for (const order of db.orders) {
+  for (const order of list) {
     const card = link('', orderUrl(order), 'panel split order-link');
     const info = element('div');
     info.append(element('p', 'muted', '№ ' + order.id), element('h2', '', order.show.film.title),
       element('p', 'muted', sessionDetails(order.show)));
+    if (cashier) info.append(element('small', 'muted', order.channel === 'cashier' ? 'Касса' : 'Онлайн'));
     card.append(info, orderBadge(order), element('strong', '', rubles(order.total) + '  ›'));
     page.append(card);
   }
@@ -44,7 +48,10 @@ function sessionDetails(show) {
 
 function orderPage(order, payment = false) {
   if (!order) return orderList();
-  page.append(link('← Все заказы', '#orders', 'muted'));
+  const back = element('div', 'split');
+  back.append(link(role === 'cashier' ? '← Все заказы' : '← Мои заказы', '#orders', 'muted'));
+  if (role === 'cashier') back.append(link('Новая продажа', '#home', 'tab-link'));
+  page.append(back);
   heading(payment && order.status === 'reserved' ? 'Оплата заказа' : 'Заказ № ' + order.id);
   const grid = element('div', 'columns');
   const summary = panel(order.show.film.title, sessionDetails(order.show));
@@ -100,6 +107,9 @@ function orderPage(order, payment = false) {
     }
     if (returned.length) controls.append(element('p', '', 'Возвращено ' +
       rubles(returned.reduce((sum,t) => sum + t.place.price, 0))));
+    if (order.tickets.some(t => t.status === 'issued')) {
+      controls.append(button('Печать билетов', () => window.print()));
+    }
     const tickets = element('div', 'tickets');
     page.append(element('h2', '', 'Электронные билеты'), tickets);
     for (const ticket of order.tickets) {
@@ -107,14 +117,17 @@ function orderPage(order, payment = false) {
       stub.classList.add('ticket');
       stub.append(element('h3', '', seatLabel(ticket.place)), element('p', 'muted', rubles(ticket.place.price)));
       if (ticket.status === 'issued') {
-        stub.append(element('small', 'muted', 'Код для входа'), element('code', '', ticket.code));
+        appendTicketCode(stub, ticket);
         if (Date.parse(order.show.starts_at) > Date.now()) {
           stub.append(button('Вернуть билет', async () => {
             if (await confirmAction('Вернуть билет?', seatLabel(ticket.place) + ' · ' + rubles(ticket.place.price) +
               '. Билет будет аннулирован.', 'Оформить возврат')) updateOrder(order, 'refund', ticket);
           }));
         }
-      } else stub.append(element('p', 'muted', ticket.status === 'used' ? 'Проход выполнен' : 'Билет возвращён'));
+      } else {
+        stub.classList.add('inactive');
+        stub.append(element('p', 'muted', ticket.status === 'used' ? 'Проход выполнен' : 'Билет возвращён'));
+      }
       tickets.append(stub);
     }
   } else {
@@ -129,6 +142,7 @@ async function updateOrder(order, action, ticket) {
   if (order.status === 'reserved' && order.expires <= Date.now()) return tick();
   const originalHash = location.hash;
   busyOrders.add(order.id);
+  byId('role').disabled = true;
   delete order.error;
   const fields = ticket ? {ticket_id: ticket.code} : {order_id: order.id};
   if (action === 'pay') {
@@ -149,6 +163,7 @@ async function updateOrder(order, action, ticket) {
       requireResult(data?.ticket_id === ticket.code && data.order_id === order.id && data.amount === ticket.place.price &&
         data.ticket_status === 'cancelled' && ['paid','refunded'].includes(data.order_status));
       ticket.status = 'cancelled';
+      ticket.refundedAt = data.refunded_at ?? new Date().toISOString();
       order.status = data.order_status;
     }
   } catch (e) {
@@ -158,9 +173,10 @@ async function updateOrder(order, action, ticket) {
     order.error = e.status ? e.message : 'Результат не подтверждён. Уточните статус в кассе.';
   } finally {
     busyOrders.delete(order.id);
+    byId('role').disabled = busyOrders.size > 0;
     saveState();
     if (location.hash === originalHash) {
-      if (action === 'pay' && order.status === 'paid') location.hash = orderUrl(order);
+      if (action === 'pay' && order.status === 'paid' && originalHash !== orderUrl(order)) location.hash = orderUrl(order);
       else route();
     }
   }
@@ -174,19 +190,20 @@ function controllerPage() {
   input.required = true;
   input.autocomplete = 'off';
   input.placeholder = demoMode ? 'Например, D101-4' : 'Код с билета';
-  input.maxLength = 100;
+  input.maxLength = 256;
   label.append(input);
   const result = element('div');
   result.role = 'status';
   const submit = element('button', 'primary', 'Проверить и погасить');
-  form.append(label, submit, result);
+  const upload = uploadTicket(input, submit, result);
+  form.append(label, upload, submit, result);
   page.append(form);
 
   form.onsubmit = async event => {
     event.preventDefault();
     if (submit.disabled || !input.value.trim()) return;
     const code = demoMode ? input.value.trim().toUpperCase() : input.value.trim();
-    input.disabled = submit.disabled = true;
+    upload.querySelector('input').disabled = input.disabled = submit.disabled = true;
     result.textContent = 'Проверяем билет…';
     try {
       const data = await requestApi('validate_ticket', {ticket_id: code}, 'POST');
@@ -195,6 +212,7 @@ function controllerPage() {
       const ticket = order?.tickets.find(t => t.code === code);
       if (ticket) {
         ticket.status = 'used';
+        ticket.usedAt = data.used_at ?? new Date().toISOString();
         saveState();
       }
       const info = ticket ? sessionText(order.show) + ' · ' + seatLabel(ticket.place)
@@ -204,7 +222,7 @@ function controllerPage() {
       result.replaceChildren(element('h2', 'warning', 'Проход не подтверждён'),
         element('p', '', e.status ? e.message : 'Нет подтверждения от сервера.'));
     } finally {
-      input.disabled = submit.disabled = false;
+      upload.querySelector('input').disabled = input.disabled = submit.disabled = false;
       input.select();
     }
   };

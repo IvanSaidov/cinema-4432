@@ -13,13 +13,17 @@ function describe(kind, item) {
 
 function adminPage(key = 'films') {
   if (!Object.hasOwn(sections, key)) key = 'films';
+  if (key === 'reports') {
+    heading('Отчёты', 'Продажи, возвраты и заполняемость залов за выбранный период');
+    return reportPage();
+  }
   heading('Управление киноцентром', 'Изменения затрагивают только демонстрационный каталог этого браузера.');
   const tabs = element('div', 'actions');
   for (const [kind, title] of Object.entries(sections)) {
+    if (kind === 'reports') continue;
     tabs.append(link(title, '#admin/' + kind, kind === key ? 'action' : 'tab-link'));
   }
   page.append(tabs);
-  if (key === 'reports') return reportPage();
   const toolbar = element('div', 'split');
   toolbar.append(element('h2', '', sections[key] + ' · ' + db[key].length),
     button('Добавить ' + singular[key], () => editRecord(key), 'primary'));
@@ -148,24 +152,4 @@ function editRecord(kind, original) {
     saveState();
     route();
   };
-}
-
-function reportPage() {
-  const paid = db.orders.filter(o => o.status === 'paid');
-  const refunded = db.orders.flatMap(o => o.tickets).filter(t => t.status === 'cancelled');
-  const current = orders => orders.flatMap(o => o.tickets).filter(t => t.status !== 'cancelled');
-  const sum = list => list.reduce((acc,t) => acc + t.place.price, 0);
-  const stats = element('div', 'tickets');
-  const tickets = current(paid);
-  stats.append(panel(rubles(sum(tickets)), 'Выручка за вычетом возвратов'),
-    panel(tickets.length, 'Продано билетов'), panel(tickets.filter(t => t.status === 'used').length, 'Проходов'),
-    panel(rubles(sum(refunded)), 'Возвращено'));
-  page.append(stats, element('h2', '', 'По сеансам'), element('p','muted','Учитываются только заказы демонстрационного режима.'));
-  for (const show of db.shows) {
-    const [title, text] = describe('shows',show);
-    const row = panel(title,text);
-    const sold = paid.filter(o => o.show.id === show.id);
-    row.append(element('strong', '', 'Билетов ' + current(sold).length + ' · ' + rubles(sum(current(sold)))));
-    page.append(row);
-  }
 }

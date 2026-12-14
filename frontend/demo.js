@@ -85,7 +85,7 @@ function demoCheckout(action, fields) {
       payment: {id: fields.attempt_id, amount: order.total, status: fail ? 'failed' : 'succeeded'},
       tickets: fail ? [] : order.places.map(place => ({
         id: order.id + '-' + place.id, seat_id: Number(place.id), order_id: order.id,
-        session_id: order.show.id, price: place.price, status: 'issued',
+        session_id: order.show.id, price: place.price, status: 'issued', issued_at: new Date().toISOString(),
       })),
     };
   }
@@ -99,6 +99,6 @@ function demoCheckout(action, fields) {
   if (action !== 'refund') reject('INVALID_PARAMETER');
   if (Date.parse(order.show.starts_at) <= Date.now()) reject('SESSION_ALREADY_STARTED');
   const last = order.tickets.every(t => t === ticket || t.status === 'cancelled');
-  return {ticket_id: ticket.code, order_id: order.id, amount: ticket.place.price,
+  return {ticket_id: ticket.code, order_id: order.id, amount: ticket.place.price, refunded_at: new Date().toISOString(),
     ticket_status: 'cancelled', order_status: last ? 'refunded' : 'paid'};
 }

@@ -81,6 +81,7 @@ byId('book').onclick = async () => {
     return;
   }
   pending = true;
+  byId('role').disabled = true;
   notice = '';
   renderSchedule();
   renderHall();
@@ -90,6 +91,7 @@ byId('book').onclick = async () => {
     const fields = {session_id: session.id, seat_ids: places.map(place => place.id).join(',')};
     const data = await requestApi('reserve', fields, 'POST');
     created = readReservation(data, session, places);
+    created.channel = role;
     db.orders = [created, ...db.orders.filter(item => item.id !== created.id)];
     saveState();
     clearSelection();
@@ -105,6 +107,7 @@ byId('book').onclick = async () => {
     await loadHall(session);
   } finally {
     pending = false;
+    byId('role').disabled = false;
     renderSchedule();
     renderHall();
     renderOrder();
@@ -113,16 +116,21 @@ byId('book').onclick = async () => {
 };
 
 function route() {
-  const [view, key] = location.hash.slice(1).split('/');
-  const home = !['orders','order','pay','admin','control'].includes(view) ||
-    (!demoMode && view === 'admin');
+  let [view, key] = location.hash.slice(1).split('/');
+  if (!canView(view || 'home')) {
+    history.replaceState(null, '', workspaces[role].start);
+    view = workspaces[role].start.slice(1);
+    key = undefined;
+  }
+  const home = !view || view === 'home' || view === 'schedule';
   const returning = byId('catalog').hidden;
   page.hidden = home;
   byId('catalog').hidden = !home;
   page.replaceChildren();
-  byId('counter').textContent = db.orders.filter(o => o.status === 'reserved').length || '';
+  byId('counter').textContent = visibleOrders().filter(o => o.status === 'reserved').length || '';
   for (const a of document.querySelectorAll('nav a')) {
-    const active = home ? '#schedule' : ['pay','order'].includes(view) ? '#orders' : '#' + view;
+    const active = home ? byId('sales-link').hash : ['pay','order'].includes(view) ? '#orders'
+      : view === 'admin' && key === 'reports' ? '#admin/reports' : '#' + view;
     if (a.hash === active) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   }
@@ -140,7 +148,7 @@ function route() {
   if (view === 'control') controllerPage();
   else if (view === 'admin') adminPage(key);
   else if (view === 'orders') orderList();
-  else orderPage(db.orders.find(o => encodeURIComponent(o.id) === key), view === 'pay');
+  else orderPage(visibleOrders().find(o => encodeURIComponent(o.id) === key), view === 'pay');
   page.focus({preventScroll: true});
   window.scrollTo(0,0);
 }
@@ -163,7 +171,7 @@ function tick() {
   }
   if (!changed) return;
   saveState();
-  byId('counter').textContent = db.orders.filter(o => o.status === 'reserved').length || '';
+  byId('counter').textContent = visibleOrders().filter(o => o.status === 'reserved').length || '';
   if (location.hash.startsWith('#ord') || location.hash.startsWith('#pay')) route();
   if (!byId('catalog').hidden && !pending) {
     loadSchedule();
@@ -171,6 +179,7 @@ function tick() {
   }
 }
 
+document.body.dataset.demoMode = String(demoMode);
 byId('mode').textContent = demoMode ? 'Демо · без списаний' : 'Стенд CGI';
 for (const node of document.querySelectorAll('[data-demo]')) node.hidden = !demoMode;
 if (location.protocol === 'file:') byId('switch-mode').hidden = true;
@@ -186,6 +195,8 @@ byId('reset-demo').onclick = async () => {
   location.replace(location.href.split('#')[0] + '#home');
   location.reload();
 };
+byId('role').onchange = switchWorkspace;
+renderWorkspace();
 byId('reload-schedule').onclick = loadSchedule;
 window.addEventListener('hashchange', route);
 window.addEventListener('storage', event => {

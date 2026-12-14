@@ -144,7 +144,7 @@ function renderOrder() {
   }));
   byId('total').textContent = money.format(unitPrice * places.length / 100);
   byId('book').disabled = pending || !places.length || Date.parse(session?.starts_at) <= Date.now();
-  byId('book').textContent = pending ? 'Бронируем…' : 'Забронировать';
+  byId('book').textContent = pending ? 'Бронируем…' : role === 'cashier' ? 'Оформить заказ' : 'Забронировать';
   byId('status').classList.toggle('warning', Boolean(notice));
   byId('status').textContent = notice || (hall && !places.length ? 'Выберите свободное место на схеме.' : '');
 }
