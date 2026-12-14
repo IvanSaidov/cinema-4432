@@ -154,3 +154,11 @@ UI показывает фильм, зал, ряд, место; идентифи
 ## 11. Проверка
 
 `cmake --build backend/build -j2` и `ctest --test-dir backend/build --output-on-failure` проверяют модульные тесты. `python3 backend/tests/integration/cgi_smoke.py` проверяет HTTP без бизнес-мутаций, а `--write` создаёт отдельные тестовые данные IT-* и проверяет полный цикл. Для отсутствующих миграций используйте `--legacy`; результат со SKIP не является полной приёмкой. См. `INTEGRATION_HANDOFF_RU.md`.
+
+## Дополнение по сверке с ЛР №1–2 (имеет приоритет)
+- `reserve`: 1–10 мест; 11 и более — HTTP 400 `INVALID_PARAMETER`.
+- `seats` и `hall_seats`: дополнительное поле `seat_type` (`standard`/`vip`); цена пока едина. До миграции чтение возвращает `standard`; это временная совместимость.
+- `add_seat`: необязательный `seat_type`, по умолчанию standard (сохраняется старый SQL-вызов); явный тип вызывает новую перегрузку.
+- POST admin: `update_seat(seat_id,row_number,seat_number,seat_type)`, `delete_seat(seat_id)`, `delete_hall(hall_id)`. Ответ `data.id`; 409 `OBJECT_IN_USE` при конфликте, 404 `OBJECT_NOT_FOUND`, 403 `FORBIDDEN`.
+- `CINEMA_MAINTENANCE_MODE=1` на сервере: бизнес-POST возвращают 503 `MAINTENANCE_MODE`, чтение, login/logout и учебная проверка `validate` доступны. Технические записи сессий и фоновые задачи не блокируются.
+- Платёжный порт `IPaymentGateway` и `DemoPaymentGateway` выделены из checkout. Это синхронная симуляция, не банковский эквайринг. SQL и HTTP checkout сохраняют старый контракт.

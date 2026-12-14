@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 namespace domain {
 
 enum class SeatStatus {
@@ -13,6 +15,7 @@ struct Seat {
     int rowNumber;
     int seatNumber;
     SeatStatus status;
+    std::string seatType = "standard";
 };
 
 }

@@ -45,6 +45,7 @@ const char* reason(int status) {
         case 404: return "Not Found";
         case 405: return "Method Not Allowed";
         case 409: return "Conflict";
+        case 503: return "Service Unavailable";
         default: return "Internal Server Error";
     }
 }
@@ -141,6 +142,7 @@ void bookingFailure(domain::BookingError error) {
         case BookingError::InvalidSessionId:
         case BookingError::InvalidSeatId:
         case BookingError::EmptySeatSelection:
+        case BookingError::TooManySeats:
             return failure(
                 400, "INVALID_PARAMETER",
                 "Invalid booking parameters"
@@ -229,6 +231,13 @@ bool handleAccountAction(
         env("HTTP_ORIGIN") != origin
     ) {
         failure(403, "FORBIDDEN", "Invalid request origin");
+        return true;
+    }
+
+    // Maintenance keeps reads and session management available.
+    if (method == "POST" && action != "login" && action != "logout" &&
+        env("CINEMA_MAINTENANCE_MODE") == "1") {
+        failure(503, "MAINTENANCE_MODE", "Business operations are temporarily read-only");
         return true;
     }
 
@@ -654,7 +663,10 @@ bool handleAccountAction(
 
         if (
             (action == "delete_film" ||
-             action == "delete_session") &&
+             action == "delete_session" ||
+             action == "delete_hall" ||
+             action == "delete_seat" ||
+             action == "update_seat") &&
             (state == "23503" || state == "P0001")
         ) {
             failure(

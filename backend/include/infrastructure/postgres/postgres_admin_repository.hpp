@@ -36,8 +36,14 @@ public:
     int addSeat(
         int hallId,
         int row,
-        int number
+        int number,
+        std::optional<std::string> seatType = std::nullopt
     );
+
+    int updateSeat(int seatId, int row, int number,
+                   const std::string& seatType);
+    int deleteSeat(int seatId);
+    int deleteHall(int hallId);
 
     int createSession(
         int filmId,

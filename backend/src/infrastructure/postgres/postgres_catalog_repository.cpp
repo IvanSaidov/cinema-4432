@@ -177,7 +177,8 @@ PostgresCatalogRepository::getSeats(
                     THEN 'available'
 
                     ELSE ss.status
-                END
+                END,
+                COALESCE(to_jsonb(p)->>'seat_type', 'standard')
 
             FROM cinema_dev.sessions s
 
@@ -217,7 +218,8 @@ PostgresCatalogRepository::getSeats(
 
             parseSeatStatus(
                 getString(result.get(), row, 3)
-            )
+            ),
+            getString(result.get(), row, 4)
         });
     }
 

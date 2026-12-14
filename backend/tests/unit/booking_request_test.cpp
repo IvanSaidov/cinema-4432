@@ -105,6 +105,12 @@ int main() {
             );
         }
 
+        validRequest.params["seat_ids"] = "1,2,3,4,5,6,7,8,9,10";
+        check(http::parseBookingRequest(validRequest).seatIds.size() == 10,
+              "10 seats accepted");
+        validRequest.params["seat_ids"] += ",11";
+        check(rejects(validRequest, 400), "11 seats rejected");
+
         std::cout
             << "\nAll booking request tests passed.\n";
 

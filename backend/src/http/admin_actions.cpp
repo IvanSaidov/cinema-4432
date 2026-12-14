@@ -42,6 +42,14 @@ std::optional<int> optionalId(
     return request.requirePositiveInt(name);
 }
 
+std::string seatType(const Request& request) {
+    auto value = field(request, "seat_type", 8);
+    if (value != "standard" && value != "vip") {
+        throw RequestError(400, "Invalid seat type");
+    }
+    return value;
+}
+
 int ageRating(const Request& request) {
     auto value = field(request, "age_rating", 2);
 
@@ -135,7 +143,10 @@ bool isAdminAction(
         action == "create_session" ||
         action == "move_session" ||
         action == "delete_film" ||
-        action == "delete_session";
+        action == "delete_session" ||
+        action == "update_seat" ||
+        action == "delete_seat" ||
+        action == "delete_hall";
 }
 
 nlohmann::json executeAdminAction(
@@ -198,7 +209,10 @@ nlohmann::json executeAdminAction(
         int id = repository.addSeat(
             request.requirePositiveInt("hall_id"),
             request.requirePositiveInt("row_number"),
-            request.requirePositiveInt("seat_number")
+            request.requirePositiveInt("seat_number"),
+            request.params.count("seat_type")
+                ? std::optional<std::string>(seatType(request))
+                : std::nullopt
         );
 
         return {{"id", id}};
@@ -225,6 +239,21 @@ nlohmann::json executeAdminAction(
         );
 
         return {{"id", id}};
+    }
+
+    if (action == "update_seat") {
+        return {{"id", repository.updateSeat(
+            request.requirePositiveInt("seat_id"),
+            request.requirePositiveInt("row_number"),
+            request.requirePositiveInt("seat_number"),
+            seatType(request)
+        )}};
+    }
+    if (action == "delete_seat") {
+        return {{"id", repository.deleteSeat(request.requirePositiveInt("seat_id"))}};
+    }
+    if (action == "delete_hall") {
+        return {{"id", repository.deleteHall(request.requirePositiveInt("hall_id"))}};
     }
 
     if (action == "delete_film") {

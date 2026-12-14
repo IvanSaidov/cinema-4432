@@ -65,3 +65,12 @@
 ## 5. Миграции и проверка
 
 Новая база: `database/bootstrap.sql`, `database/migrate.sql`, seed только для отдельного пустого учебного стенда; роли и пароли вне Git. Уже развёрнутая база `cinema`: резервная копия, затем только новые миграции в порядке нумерации по инструкции DBA. Не повторять 001–006 или демо-seed, не трогать Redmine. Тесты `database/tests/` под соответствующей ролью, включая новые тесты истории, удаления, отчёта и доступа. Финальный скрипт `tools/deploy_cinema.sh` проверяет наличие новых функций и EXECUTE, сборку и CTest перед заменой CGI. Он не применяет SQL автоматически. HTTP-приёмка: `backend/tests/integration/cgi_smoke.py`.
+
+## Дополнение по сверке с ЛР №1–2 (целевой SQL, согласовать с DBA)
+- Ограничить `reserve_order`/`reserve_booking` 10 уникальными местами, отказ SQLSTATE 22023 (или отдельно согласованный код), без частичных записей.
+- `cinema_dev.seats.seat_type text NOT NULL DEFAULT 'standard' CHECK (seat_type IN ('standard','vip'))` (или эквивалентный тип с теми же JSON-значениями).
+- `cinema.add_seat(integer,integer,integer,integer,text) -> integer` (actor,hall,row,number,type), старую 4-аргументную функцию сохранить для standard, избегать неоднозначности default-параметров.
+- `cinema.update_seat(integer,integer,integer,integer,text) -> integer` (actor,seat,row,number,type); `cinema.delete_seat(integer,integer)`, `cinema.delete_hall(integer,integer)` -> integer. Admin only. P0002 отсутствует, P0001/23503 конфликт, 42501 запрет. Консервативно запрещать изменение/удаление места, включённого в сеанс; удаление зала — только без сеансов и мест. Синхронизировать с созданием сеанса/резервом.
+- `cinema.expire_all_reservations() -> integer` — доверенная техническая функция без actor, только сервисная роль, без произвольного изменения данных: очистить истёкшие резервы, использовать существующий порядок блокировок и `expire_locked`, вернуть количество заказов. Вызов systemd timer; не предоставлять PUBLIC EXECUTE и HTTP endpoint.
+- Транзакционный аудит продажи, возврата, погашения — DBA (событие, идентификатор операции, время, результат; actor где доступен без выдумывания, идемпотентность). CGI пишет операционный журнал без секретов, не заменяющий DB-аудит.
+- Проверить `get_refund_request` старого контракта (provider, request_id, payment_external_id, amount RUB, currency, status) — теперь используется платежным портом.

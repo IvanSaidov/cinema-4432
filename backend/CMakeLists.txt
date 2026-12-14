@@ -342,3 +342,7 @@ target_include_directories(order_serializer_test PRIVATE include)
 target_link_libraries(order_serializer_test PRIVATE nlohmann_json::nlohmann_json)
 
 add_test(NAME order_serializer_unit_test COMMAND order_serializer_test)
+
+add_executable(payment_gateway_test tests/unit/payment_gateway_test.cpp)
+target_include_directories(payment_gateway_test PRIVATE include)
+add_test(NAME payment_gateway_unit_test COMMAND payment_gateway_test)

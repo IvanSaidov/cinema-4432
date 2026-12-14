@@ -63,7 +63,8 @@ inline nlohmann::json toJson(
         {"id", seat.id},
         {"row_number", seat.rowNumber},
         {"seat_number", seat.seatNumber},
-        {"status", toString(seat.status)}
+        {"status", toString(seat.status)},
+        {"seat_type", seat.seatType}
     };
 }
 

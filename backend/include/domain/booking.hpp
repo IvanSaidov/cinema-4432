@@ -1,11 +1,14 @@
 #pragma once
 
+#include <cstddef>
 #include <variant>
 #include <vector>
 
 #include "domain/order.hpp"
 
 namespace domain {
+
+inline constexpr std::size_t MaxSeatsPerOrder = 10;
 
 struct BookingRequest {
     int sessionId;
@@ -15,6 +18,7 @@ struct BookingRequest {
 enum class BookingError {
     InvalidSessionId,
     EmptySeatSelection,
+    TooManySeats,
     InvalidSeatId,
     DuplicateSeat,
     SessionNotFound,

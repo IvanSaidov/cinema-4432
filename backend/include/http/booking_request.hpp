@@ -82,6 +82,9 @@ inline domain::BookingRequest parseBookingRequest(
         }
 
         seatIds.push_back(seatId);
+        if (seatIds.size() > domain::MaxSeatsPerOrder) {
+            throw RequestError(400, "Maximum 10 seats per order");
+        }
 
         if (separator == std::string::npos) {
             break;

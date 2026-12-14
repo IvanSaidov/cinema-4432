@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "http/uuid.hpp"
+#include "infrastructure/payment/demo_payment_gateway.hpp"
+#include <iostream>
 #include "http/order_serializer.hpp"
 
 #include "application/services/authorization.hpp"
@@ -20,7 +22,15 @@ using json = nlohmann::json;
 using infrastructure::Database;
 using infrastructure::DatabaseError;
 
-constexpr const char* Provider = "demo";
+using application::ports::IPaymentGateway;
+
+// Operational log, not the transactional audit journal. Never log ticket
+// tokens, passwords, cookies or customer email addresses here.
+void logCheckout(const domain::User& user, const char* action,
+                 const std::string& outcome) {
+    std::clog << json{{"event", action}, {"actor_id", user.id},
+                      {"outcome", outcome}}.dump() << '\n';
+}
 
 [[noreturn]] void reject(
     int status,
@@ -65,9 +75,9 @@ std::string uuidField(
 
 class CheckoutRepository {
 public:
-    CheckoutRepository(Database& database, int actorId)
+    CheckoutRepository(Database& database, int actorId, std::string provider)
         : database_(database),
-          actor_(std::to_string(actorId))
+          actor_(std::to_string(actorId)), provider_(provider)
     {
     }
 
@@ -83,7 +93,7 @@ public:
                     $3::text
                 ) p
             )SQL",
-            {actor_, Provider, attempt}
+            {actor_, provider_, attempt}
         );
     }
 
@@ -106,7 +116,7 @@ public:
             )SQL",
             {
                 order,
-                Provider,
+                provider_,
                 attempt,
                 std::to_string(amount),
                 approved ? "true" : "false"
@@ -179,15 +189,25 @@ public:
         return *result;
     }
 
-    void settleRefund(const std::string& refundId) {
+    json refundRequest(const std::string& refundId) {
+        auto result = one(R"SQL(
+            SELECT (to_jsonb(r) || jsonb_build_object(
+                'amount_minor', (r.amount * 100)::bigint))::text
+            FROM cinema.get_refund_request($1::integer,$2::bigint) r
+        )SQL", {actor_, refundId});
+        if (!result) throw std::runtime_error("Missing refund request");
+        return *result;
+    }
+
+    void settleRefund(const std::string& refundId, bool approved) {
         database_.query(
             R"SQL(
                 SELECT cinema.settle_refund(
                     $1::bigint,
-                    true
+                    $2::boolean
                 )
             )SQL",
-            {refundId}
+            {refundId, approved ? "true" : "false"}
         );
     }
 
@@ -241,6 +261,7 @@ public:
 private:
     Database& database_;
     std::string actor_;
+    std::string provider_;
 
     std::optional<json> one(
         const std::string& sql,
@@ -276,23 +297,26 @@ std::string numericId(const json& value) {
 
 // Server-controlled educational payment provider.
 // The browser cannot choose the amount or payment result.
-bool demoPaymentApproved() {
-    const char* value =
-        std::getenv("CINEMA_DEMO_PAYMENT_RESULT");
-
-    return !value || std::string(value) != "failed";
-}
-
 json finishRefund(
     CheckoutRepository& repository,
-    const std::string& refundId
+    const std::string& refundId,
+    IPaymentGateway& gateway
 ) {
     auto result = repository.refundResult(refundId);
 
     if (result.at("refund_status") == "pending") {
 
-        // Educational provider confirms the refund.
-        repository.settleRefund(refundId);
+        auto request = repository.refundRequest(refundId);
+        if (request.at("provider") != gateway.provider()) {
+            throw std::runtime_error("Refund provider mismatch");
+        }
+        const bool approved = gateway.refund({
+            request.at("request_id").get<std::string>(),
+            request.at("payment_external_id").get<std::string>(),
+            request.at("amount_minor").get<std::int64_t>(),
+            request.at("currency").get<std::string>()
+        });
+        repository.settleRefund(refundId, approved);
 
         result = repository.refundResult(refundId);
     }
@@ -322,7 +346,8 @@ json pay(
     const Request& request,
     const domain::User& user,
     Database& database,
-    CheckoutRepository& repository
+    CheckoutRepository& repository,
+    IPaymentGateway& gateway
 ) {
     const auto orderId = uuidField(request, "order_id");
     const auto attempt = uuidField(request, "attempt_id");
@@ -385,7 +410,7 @@ json pay(
             orderId,
             attempt,
             amount,
-            demoPaymentApproved()
+            gateway.pay({orderId, attempt, amount, "RUB"})
         );
 
         payment = repository.payment(attempt);
@@ -427,7 +452,8 @@ json pay(
 
 json refund(
     const Request& request,
-    CheckoutRepository& repository
+    CheckoutRepository& repository,
+    IPaymentGateway& gateway
 ) {
     const auto ticket = uuidField(request, "ticket_id");
 
@@ -473,12 +499,13 @@ json refund(
         throw;
     }
 
-    return finishRefund(repository, refundId);
+    return finishRefund(repository, refundId, gateway);
 }
 
 json compensate(
     const Request& request,
-    CheckoutRepository& repository
+    CheckoutRepository& repository,
+    IPaymentGateway& gateway
 ) {
     const auto orderId = uuidField(request, "order_id");
     const auto attempt = uuidField(request, "attempt_id");
@@ -510,7 +537,7 @@ json compensate(
         "compensation:" + paymentId
     );
 
-    return finishRefund(repository, refundId);
+    return finishRefund(repository, refundId, gateway);
 }
 
 }
@@ -531,7 +558,8 @@ nlohmann::json executeCheckoutAction(
 ) {
     using application::services::Authorization;
 
-    CheckoutRepository repository(database, user.id);
+    infrastructure::payment::DemoPaymentGateway gateway;
+    CheckoutRepository repository(database, user.id, gateway.provider());
 
     if (action == "validate_ticket") {
 
@@ -546,6 +574,7 @@ nlohmann::json executeCheckoutAction(
 
         result["price"] = result.at("price_minor");
         result.erase("price_minor");
+        logCheckout(user, "validate_ticket", "used");
 
         return result;
     }
@@ -556,7 +585,9 @@ nlohmann::json executeCheckoutAction(
             reject(403, "FORBIDDEN", "Cashier required");
         }
 
-        return compensate(request, repository);
+        auto result = compensate(request, repository, gateway);
+        logCheckout(user, "compensate_payment", result.at("status").get<std::string>());
+        return result;
     }
 
     if (!Authorization::canBook(user)) {
@@ -564,11 +595,15 @@ nlohmann::json executeCheckoutAction(
     }
 
     if (action == "pay") {
-        return pay(request, user, database, repository);
+        auto result = pay(request, user, database, repository, gateway);
+        logCheckout(user, "pay", result.at("payment").at("status").get<std::string>());
+        return result;
     }
 
     if (action == "refund") {
-        return refund(request, repository);
+        auto result = refund(request, repository, gateway);
+        logCheckout(user, "refund", result.at("status").get<std::string>());
+        return result;
     }
 
     reject(404, "UNKNOWN_ACTION", "Unknown action");

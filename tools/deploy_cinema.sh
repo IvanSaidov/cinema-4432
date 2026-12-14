@@ -19,10 +19,18 @@ WITH expected(signature) AS (VALUES
  ('cinema.delete_film(integer,integer)'),
  ('cinema.delete_session(integer,integer)'),
  ('cinema.find_customer(integer,text)'),
- ('cinema.get_reports(integer,date,date,integer)')
+ ('cinema.get_reports(integer,date,date,integer)'),
+ ('cinema.add_seat(integer,integer,integer,integer,text)'),
+ ('cinema.update_seat(integer,integer,integer,integer,text)'),
+ ('cinema.delete_seat(integer,integer)'),
+ ('cinema.delete_hall(integer,integer)'),
+ ('cinema.expire_all_reservations()')
 )
 SELECT signature FROM expected
 WHERE NOT COALESCE(has_function_privilege(current_user, to_regprocedure(signature), 'EXECUTE'), false);
+SELECT 'missing cinema_dev.seats.seat_type' WHERE NOT EXISTS (
+ SELECT 1 FROM information_schema.columns WHERE table_schema='cinema_dev' AND table_name='seats' AND column_name='seat_type'
+);
 SQL
 )
 if [[ "$result" != 'cinema:cinema_app' ]]; then

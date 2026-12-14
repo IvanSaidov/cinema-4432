@@ -85,7 +85,8 @@ nlohmann::json PostgresAdminRepository::getHallSeats(
                         'id', id,
                         'hall_id', hall_id,
                         'row_number', row_number,
-                        'seat_number', seat_number
+                        'seat_number', seat_number,
+                        'seat_type', COALESCE(to_jsonb(seats)->>'seat_type', 'standard')
                     )
                     ORDER BY row_number, seat_number
                 ),
@@ -150,8 +151,16 @@ int PostgresAdminRepository::saveHall(
 int PostgresAdminRepository::addSeat(
     int hallId,
     int row,
-    int number
+    int number,
+    std::optional<std::string> seatType
 ) {
+    if (seatType) {
+        return readId(database_.query(
+            "SELECT cinema.add_seat($1::integer,$2::integer,$3::integer,$4::integer,$5::text)",
+            {std::to_string(actorId_), std::to_string(hallId),
+             std::to_string(row), std::to_string(number), *seatType}
+        ));
+    }
     return readId(database_.query(
         R"SQL(
             SELECT cinema.add_seat(
@@ -216,6 +225,29 @@ int PostgresAdminRepository::moveSession(
             startsAt,
             price
         }
+    ));
+}
+
+int PostgresAdminRepository::updateSeat(int seatId, int row, int number,
+                                       const std::string& seatType) {
+    return readId(database_.query(
+        "SELECT cinema.update_seat($1::integer,$2::integer,$3::integer,$4::integer,$5::text)",
+        {std::to_string(actorId_), std::to_string(seatId),
+         std::to_string(row), std::to_string(number), seatType}
+    ));
+}
+
+int PostgresAdminRepository::deleteSeat(int seatId) {
+    return readId(database_.query(
+        "SELECT cinema.delete_seat($1::integer,$2::integer)",
+        {std::to_string(actorId_), std::to_string(seatId)}
+    ));
+}
+
+int PostgresAdminRepository::deleteHall(int hallId) {
+    return readId(database_.query(
+        "SELECT cinema.delete_hall($1::integer,$2::integer)",
+        {std::to_string(actorId_), std::to_string(hallId)}
     ));
 }
 

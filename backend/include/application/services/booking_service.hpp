@@ -29,6 +29,10 @@ public:
             return BookingError::EmptySeatSelection;
         }
 
+        if (request.seatIds.size() > domain::MaxSeatsPerOrder) {
+            return BookingError::TooManySeats;
+        }
+
         for (int seatId : request.seatIds) {
             if (seatId <= 0) {
                 return BookingError::InvalidSeatId;

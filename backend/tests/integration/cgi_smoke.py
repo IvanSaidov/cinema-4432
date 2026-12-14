@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import build_opener, HTTPCookieProcessor, ProxyHandler, Request
@@ -36,7 +37,7 @@ class Client:
         self.user = None
 
     def call(self, action, method='GET', *, status=200, code=None, origin=None,
-             payment_result=None, **fields):
+             payment_result=None, maintenance=False, **fields):
         raw = urlencode({'action': action, **fields}).encode('ascii')
         request_origin = self.origin if origin is None else origin
         if self.binary:
@@ -47,6 +48,9 @@ class Client:
                        CINEMA_ORIGIN=self.origin, HTTP_ORIGIN=request_origin,
                        HTTP_COOKIE=self.cookie)
             env.pop('CINEMA_DEMO_PAYMENT_RESULT', None)
+            env.pop('CINEMA_MAINTENANCE_MODE', None)
+            if maintenance:
+                env['CINEMA_MAINTENANCE_MODE'] = '1'
             if payment_result:
                 env['CINEMA_DEMO_PAYMENT_RESULT'] = payment_result
             proc = subprocess.run([self.binary], input=raw if method == 'POST' else b'',
@@ -61,7 +65,7 @@ class Client:
                     value = cookie['cinema_session'].value
                     self.cookie = 'cinema_session=' + value if value else ''
         else:
-            require(payment_result is None, 'Payment simulation override requires --cgi')
+            require(payment_result is None and not maintenance, 'Simulation overrides require --cgi')
             url = self.origin + '/cgi-bin/cinema.cgi'
             if method == 'GET':
                 url += '?' + raw.decode()
@@ -142,7 +146,16 @@ def run(args):
         controller.call('reserve', 'POST', status=403, code='FORBIDDEN', session_id=1, seat_ids=1)
         buyer.call('reserve', 'POST', origin='https://invalid.example', status=403, code='FORBIDDEN', session_id=1, seat_ids=1)
         buyer.call('reserve', 'POST', status=400, code='INVALID_PARAMETER', session_id=0, seat_ids=1)
-        print('[PASS] validation, role checks and Origin')
+        if args.cgi or not args.legacy:
+            buyer.call('reserve', 'POST', status=400, code='INVALID_PARAMETER', session_id=1,
+                       seat_ids=','.join(map(str, range(1,12))))
+        if args.cgi:
+            buyer.call('me', maintenance=True)
+            guest.call('movies', maintenance=True)
+            buyer.call('reserve', 'POST', maintenance=True, status=503, code='MAINTENANCE_MODE', session_id=1, seat_ids=1)
+            admin.call('save_hall', 'POST', maintenance=True, status=503, code='MAINTENANCE_MODE', name='not-created')
+            print('[PASS] isolated maintenance mode')
+        print('[PASS] validation, role checks, Origin and 10-seat limit')
         now = datetime.now(timezone.utc)
         moscow = now.astimezone(ZoneInfo('Europe/Moscow'))
         today = moscow.date().isoformat()
@@ -193,9 +206,19 @@ def run(args):
         print(f'[FIXTURE] {suffix}: film={film}, hall={hall}', flush=True)
         admin.call('save_film', 'POST', id=film, title=suffix, genre='Test', duration_minutes=95, age_rating=12)
         admin.call('save_hall', 'POST', id=hall, name=suffix)
-        for i in range(1, 7):
-            admin.call('add_seat', 'POST', hall_id=hall, row_number=1, seat_number=i)
-        require(len(admin.call('hall_seats', hall_id=hall)) == 6, 'hall map size')
+        for i in range(1, 11):
+            category = {} if args.legacy else {'seat_type': 'vip' if i == 2 else 'standard'}
+            admin.call('add_seat', 'POST', hall_id=hall, row_number=1, seat_number=i, **category)
+        if not args.legacy:
+            temp_hall = admin.call('save_hall', 'POST', name=suffix+'-DELETE')['id']
+            temp_seat = admin.call('add_seat', 'POST', hall_id=temp_hall, row_number=1, seat_number=1, seat_type='vip')['id']
+            require(admin.call('update_seat', 'POST', seat_id=temp_seat, row_number=2, seat_number=3, seat_type='standard')['id'] == temp_seat, 'update seat')
+            updated = admin.call('hall_seats', hall_id=temp_hall)[0]
+            require(updated['row_number'] == 2 and updated['seat_number'] == 3 and updated['seat_type'] == 'standard', 'updated seat attributes')
+            require(admin.call('delete_seat', 'POST', seat_id=temp_seat)['id'] == temp_seat, 'delete seat')
+            require(admin.call('delete_hall', 'POST', hall_id=temp_hall)['id'] == temp_hall, 'delete hall')
+            print('[PASS] seat category and hall/seat CRUD')
+        require(len(admin.call('hall_seats', hall_id=hall)) == 10, 'hall map size')
         start = (now + timedelta(days=2)).replace(microsecond=0)
         iso = lambda x: x.isoformat(timespec='seconds')
         first_start = start.isoformat(timespec='milliseconds') if args.cgi or not args.legacy else iso(start)
@@ -203,7 +226,9 @@ def run(args):
         second = admin.call('create_session', 'POST', film_id=film, hall_id=hall, starts_at=iso(start + timedelta(hours=4)), base_price='550.00')['id']
         admin.call('move_session', 'POST', session_id=second, starts_at=iso(start + timedelta(hours=5)), base_price='550.00')
         seats = [s['id'] for s in guest.call('seats', session_id=session) if s['status'] == 'available']
-        require(len(seats) == 6, 'session seats not copied')
+        require(len(seats) == 10, 'session seats not copied')
+        if not args.legacy:
+            require(next(s for s in guest.call('seats', session_id=session) if s['seat_number'] == 2)['seat_type'] == 'vip', 'VIP category not propagated')
         print(f'[PASS] real catalog mutations; sessions {session}, {second}')
 
         def reserve(client, indexes, **extra):
@@ -212,6 +237,12 @@ def run(args):
 
         def seat_status(index):
             return next(s['status'] for s in guest.call('seats', session_id=session) if s['id'] == seats[index])
+
+        maximum = reserve(buyer, range(10))
+        require(len(maximum['items']) == 10, '10-seat reserve not accepted')
+        buyer.call('cancel', 'POST', order_id=maximum['id'])
+        require(all(seat_status(i) == 'available' for i in range(10)), '10-seat cancellation')
+        print('[PASS] maximum 10-seat booking and cancellation')
 
         # Two independent identities submit a competing reserve simultaneously.
         def race(client):
@@ -272,6 +303,9 @@ def run(args):
             restored = next(o for o in order_ids(buyer) if o['id'] == oid)
             require(restored['status'] == 'partially_refunded' and {t['status'] for t in restored['tickets']} == {'used', 'cancelled'}, 'history after re-login')
             require(sale['id'] in {o['id'] for o in order_ids(other)}, 'cashier order not visible to customer')
+            admin.call('delete_seat', 'POST', status=409, code='OBJECT_IN_USE', seat_id=valid['seat_id'])
+            admin.call('update_seat', 'POST', status=409, code='OBJECT_IN_USE', seat_id=valid['seat_id'], row_number=2, seat_number=2, seat_type='standard')
+            admin.call('delete_hall', 'POST', status=409, code='OBJECT_IN_USE', hall_id=hall)
             admin.call('delete_session', 'POST', status=409, code='OBJECT_IN_USE', session_id=session)
             admin.call('delete_film', 'POST', status=409, code='OBJECT_IN_USE', film_id=film)
             disposable_film = admin.call('save_film', 'POST', title=suffix+'-DELETE', genre='Test', duration_minutes=90, age_rating=12)['id']
@@ -288,6 +322,20 @@ def run(args):
             summary = report(admin, today, end, hall)
             require(summary['sales_amount'] == 165000 and summary['refund_amount'] == 110000, 'reports: legacy totals')
             print('[PASS] legacy session-date report totals')
+        if args.expiry:
+            # A reserve ends no later than its session. No system-clock or DB mutation.
+            soon = (datetime.now(timezone.utc) + timedelta(seconds=20)).replace(microsecond=0)
+            expiry_session = admin.call('create_session', 'POST', film_id=film, hall_id=hall,
+                                        starts_at=iso(soon), base_price='550.00')['id']
+            exp_seat = guest.call('seats', session_id=expiry_session)[0]['id']
+            exp = buyer.call('reserve', 'POST', status=201, session_id=expiry_session, seat_ids=exp_seat)
+            deadline = datetime.fromisoformat(exp['expires_at'].replace('Z', '+00:00'))
+            require(deadline <= soon, 'reserve extends beyond session start')
+            time.sleep(max(0, (deadline - datetime.now(timezone.utc)).total_seconds()) + 1.5)
+            require(buyer.call('order', order_id=exp['id'])['status'] == 'expired', 'expired order status')
+            require(next(s for s in guest.call('seats', session_id=expiry_session) if s['id'] == exp_seat)['status'] == 'available', 'expired reserve still visible')
+            buyer.call('pay', 'POST', status=409, code='RESERVATION_EXPIRED', order_id=exp['id'], attempt_id=str(uuid4()))
+            print('[PASS] reserve expiration through CGI (session-start boundary)')
         print('[NOTE] Test fixture remains in the DB for audit:', suffix)
     finally:
         for name, client in clients.items():
@@ -304,7 +352,10 @@ def main():
     parser.add_argument('--cgi', help='Absolute CGI binary path; run as www-data with PGSERVICEFILE')
     parser.add_argument('--legacy', action='store_true', help='Skip endpoints waiting for DBA migration')
     parser.add_argument('--write', action='store_true', help='Create dedicated persistent IT-* test fixtures')
+    parser.add_argument('--expiry', action='store_true', help='Test expiry at session-start boundary (requires --write)')
     args = parser.parse_args()
+    if args.expiry and not args.write:
+        parser.error('--expiry requires --write')
     args.origin = args.origin.rstrip('/')
     origin = urlsplit(args.origin)
     if origin.scheme != 'https' or not origin.netloc or origin.path or origin.query or origin.fragment:
