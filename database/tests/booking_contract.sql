@@ -4,23 +4,27 @@ SET LOCAL search_path = cinema, cinema_dev, pg_catalog;
 DO $$
 DECLARE
     v_actor integer := (SELECT id FROM users WHERE email = 'buyer@example.test');
-    v_session integer := (SELECT min(id) FROM sessions);
-    v_hall integer := (SELECT hall_id FROM sessions WHERE id = v_session);
-    v_film integer := (SELECT film_id FROM sessions WHERE id = v_session);
-    v_seats integer[] := (
-        SELECT array_agg(seat_id ORDER BY seat_id) FROM session_seats WHERE session_id = v_session
-    );
+    v_admin integer := (SELECT id FROM users WHERE email = 'admin@example.test');
+    v_film integer := (SELECT min(id) FROM cinema_dev.films);
+    v_hall integer := save_hall(v_admin, NULL, 'Тест бронирования ' || gen_random_uuid());
+    v_foreign_hall integer := save_hall(v_admin, NULL, 'Тест чужого места ' || gen_random_uuid());
+    v_session integer;
+    v_past_session integer;
+    v_limit_session integer;
+    v_seats integer[];
+    v_foreign_seat integer;
     v_result jsonb;
     v_order uuid;
     v_code text;
     v_case record;
-    v_past_session integer;
-    v_foreign_seat integer := (SELECT max(id) FROM seats);
-    v_large_hall integer;
-    v_large_session integer;
-    v_large_seats integer[];
-    v_admin integer := (SELECT id FROM users WHERE email = 'admin@example.test');
 BEGIN
+    SELECT array_agg(add_seat(v_admin, v_hall, 1, n) ORDER BY n) INTO STRICT v_seats
+    FROM generate_series(1, 11) AS g(n);
+    v_foreign_seat := add_seat(v_admin, v_foreign_hall, 1, 1);
+    v_session := create_session(v_admin, v_film, v_hall, clock_timestamp() + interval '1 day', 550);
+    v_past_session := create_session(v_admin, v_film, v_hall, clock_timestamp() - interval '2 days', 550);
+    v_limit_session := create_session(v_admin, v_film, v_hall, clock_timestamp() + interval '2 days', 550);
+
     v_result := reserve_booking(v_actor, v_session, ARRAY[v_seats[2], v_seats[1]], 120);
     v_order := (v_result->>'id')::uuid;
     ASSERT v_result->>'status' = 'reserved';
@@ -30,11 +34,6 @@ BEGIN
     ASSERT (v_result #>> '{items,1,seat_id}')::integer = v_seats[2];
     ASSERT (v_result->>'expires_at')::timestamptz - (v_result->>'created_at')::timestamptz
            = interval '120 seconds';
-
-    INSERT INTO sessions (film_id, hall_id, starts_at, ends_at, base_price)
-    VALUES (v_film, v_hall, clock_timestamp() - interval '2 days',
-            clock_timestamp() - interval '2 days' + interval '2 hours', 550)
-    RETURNING id INTO v_past_session;
 
     FOR v_case IN SELECT *
         FROM (VALUES
@@ -59,22 +58,18 @@ BEGIN
         END;
     END LOOP;
 
-    v_large_hall := save_hall(v_admin, NULL, 'Тест лимита мест ' || gen_random_uuid());
-    SELECT array_agg(add_seat(v_admin, v_large_hall, 1, n) ORDER BY n) INTO STRICT v_large_seats
-    FROM generate_series(1, 11) AS g(n);
-    v_large_session := create_session(v_admin, v_film, v_large_hall, clock_timestamp() + interval '1 day', 550);
     BEGIN
-        PERFORM reserve_order(v_actor, v_large_session, v_large_seats);
+        PERFORM reserve_order(v_actor, v_limit_session, v_seats);
         RAISE EXCEPTION 'Заказ на 11 мест должен быть отклонён';
     EXCEPTION WHEN invalid_parameter_value THEN NULL;
     END;
     BEGIN
-        PERFORM reserve_booking(v_actor, v_large_session, v_large_seats, 120);
+        PERFORM reserve_booking(v_actor, v_limit_session, v_seats, 120);
         RAISE EXCEPTION 'Заказ на 11 мест через reserve_booking должен быть отклонён';
     EXCEPTION WHEN invalid_parameter_value THEN NULL;
     END;
-    ASSERT NOT EXISTS (SELECT FROM orders WHERE session_id = v_large_session);
-    v_result := reserve_booking(v_actor, v_large_session, v_large_seats[1:10], 120);
+    ASSERT NOT EXISTS (SELECT FROM orders WHERE session_id = v_limit_session);
+    v_result := reserve_booking(v_actor, v_limit_session, v_seats[1:10], 120);
     ASSERT jsonb_array_length(v_result->'items') = 10;
 
     BEGIN
