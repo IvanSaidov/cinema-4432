@@ -145,17 +145,18 @@ function reportPage() {
   filter.append(hallLabel);
   const refresh = () => demoMode ? renderReport(output, from.value, to.value, select.value)
     : loadServerReport(output, from.value, to.value, select.value);
-  const halls = new Map();
   if (demoMode) {
     for (const room of db.halls) select.add(new Option(room.name, room.id));
   } else {
     from.required = to.required = true;
     to.value = days.format(new Date());
     from.value = to.value.slice(0, 8) + '01';
-    requestApi('sessions').then(data => {
-      for (const s of asList(data)) if (s.hall_id) halls.set(s.hall_id, s.hall_name);
-      for (const [id, name] of halls) select.add(new Option(name, id));
-    }).catch(() => { select.disabled = true; });
+    requestApi('halls').then(data => {
+      for (const room of asList(data)) select.add(new Option(room.name, room.id));
+    }).catch(() => {
+      select.disabled = true;
+      hallLabel.append(element('small','warning','Список залов недоступен.'));
+    });
   }
   filter.append(element('button','primary','Сформировать'),
     button('Сегодня', () => { from.value = to.value = days.format(new Date()); refresh(); }));
@@ -164,26 +165,26 @@ function reportPage() {
     event.preventDefault();
     refresh();
   };
-  page.append(filter, element('small', 'muted', 'Период включает обе даты по Москве.'), output);
+  page.append(filter, element('small', 'muted', 'Даты включены по Москве. Продажи и возвраты учитываются по дню операции, заполняемость — по дню сеанса.'), output);
   refresh();
 }
 
-// Proposed response only. Once the DBA confirms the field names, change this adapter.
 function readReport(data) {
-  const values = data?.summary ?? data;
+  const values = data?.summary;
   for (const key of ['session_count','capacity','sold_seats','reserved_seats','sales_amount',
     'refund_amount','net_revenue']) requireResult(Number.isSafeInteger(values?.[key]));
-  requireResult(values.capacity >= 0 && values.sold_seats >= 0 && values.reserved_seats >= 0 &&
+  requireResult(values.session_count >= 0 && values.sales_amount >= 0 && values.refund_amount >= 0 &&
+    values.capacity >= 0 && values.sold_seats >= 0 && values.reserved_seats >= 0 &&
     values.sold_seats + values.reserved_seats <= values.capacity &&
     values.sales_amount - values.refund_amount === values.net_revenue);
   const occupancy = values.occupancy_percent;
-  requireResult(!values.capacity || (Number.isFinite(occupancy) && occupancy >= 0 && occupancy <= 100));
+  requireResult(Number.isFinite(occupancy) && occupancy >= 0 && occupancy <= 100 && (values.capacity || occupancy === 0));
   return [
     [values.session_count, 'Сеансы'], [values.capacity, 'Мест на всех сеансах'],
     [values.sold_seats, 'Продано мест'], [values.reserved_seats, 'В резерве'],
     [rubles(values.sales_amount), 'Продажи'], [rubles(values.refund_amount), 'Возвраты'],
     [rubles(values.net_revenue), 'Итоговая выручка'],
-    [values.capacity ? percent.format(occupancy / 100) : '—', 'Заполняемость'],
+    [percent.format(occupancy / 100), 'Заполняемость'],
   ];
 }
 

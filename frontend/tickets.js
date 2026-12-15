@@ -58,6 +58,7 @@ function uploadTicket(input, submit, result) {
     if (!source || submit.disabled) return;
     file.value = input.value = '';
     input.disabled = submit.disabled = file.disabled = true;
+    result.className = '';
     result.textContent = 'Считываем QR-код…';
     let bitmap;
     try {

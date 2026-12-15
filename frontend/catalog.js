@@ -81,7 +81,7 @@ function renderSchedule() {
       button.append(
         element('strong', '', timeOnly.format(new Date(show.starts_at))),
         element('span', 'room', show.hall.name),
-        element('small', '', past ? 'Начался' : show.available_seats ? 'Свободно: ' + show.available_seats : 'Нет мест'),
+        element('small', '', past ? 'Начался' : show.available_seats ? 'Свободно: ' + show.available_seats + ' · ' + money.format(show.seatPrice / 100) : 'Нет мест'),
       );
       buttons.append(button);
     }
@@ -115,9 +115,10 @@ function renderHall() {
       const button = element('button', 'seat', seat.number);
       button.type = 'button';
       button.dataset.seat = seat.id;
+      if (seat.vip) button.classList.add('vip');
       if (seat.status === 'occupied' || seat.status === 'held') button.classList.add(seat.status);
       const state = {occupied: 'занято', held: 'в резерве'}[seat.status] ?? money.format(hall.seat_price_kopecks / 100);
-      button.setAttribute('aria-label', 'Ряд ' + row.number + ', место ' + seat.number + ', ' + state);
+      button.setAttribute('aria-label', 'Ряд ' + row.number + ', место ' + seat.number + (seat.vip ? ', VIP, ' : ', ') + state);
       button.setAttribute('aria-pressed', selections.has(seat.id));
       button.disabled = pending || seat.status !== 'available';
       line.append(button);
@@ -135,18 +136,20 @@ function selectedPlaces() {
 function renderOrder() {
   const places = selectedPlaces();
   const unitPrice = session?.seatPrice ?? 0;
+  byId('seat-count').hidden = !hall;
+  byId('seat-count').textContent = places.length + ' из ' + maxSeats;
   byId('order-info').textContent = session ? sessionText(session) : 'Сначала выберите сеанс.';
   byId('items').replaceChildren(...places.map(place => {
     const item = element('li');
-    item.append(element('span', '', 'Ряд ' + place.row + ', место ' + place.number),
+    item.append(element('span', '', seatLabel(place)),
       element('span', '', money.format(unitPrice / 100)));
     return item;
   }));
   byId('total').textContent = money.format(unitPrice * places.length / 100);
-  byId('book').disabled = pending || !places.length || Date.parse(session?.starts_at) <= Date.now();
+  byId('book').disabled = pending || !places.length || (role === 'cashier' && !selectedCustomer) || Date.parse(session?.starts_at) <= Date.now();
   byId('book').textContent = pending ? 'Бронируем…' : role === 'guest' ? 'Войти для бронирования' : role === 'cashier' ? 'Оформить заказ' : 'Забронировать';
   byId('status').classList.toggle('warning', Boolean(notice));
-  byId('status').textContent = notice || (hall && !places.length ? 'Выберите свободное место на схеме.' : '');
+  byId('status').textContent = notice || (places.length === maxSeats ? limitNotice : '') || (hall && !places.length ? 'Выберите свободное место на схеме.' : '');
 }
 
 async function loadSchedule() {
@@ -198,7 +201,7 @@ async function loadHall(selected) {
       const number = place.row_number;
       if (!rows.has(number)) rows.set(number, []);
       const status = place.status === 'available' ? 'available' : place.status === 'reserved' ? 'held' : 'occupied';
-      rows.get(number).push({id: String(place.id), number: place.seat_number, status});
+      rows.get(number).push({id: String(place.id), number: place.seat_number, vip: place.seat_type === "vip", status});
     }
     hall = {
       rows: [...rows].sort(([first], [second]) => first - second).map(([number, seats]) => ({
@@ -260,7 +263,11 @@ byId('map').addEventListener('click', event => {
   if (!button || button.disabled || pending) return;
   const id = button.dataset.seat;
   if (selections.has(id)) selections.delete(id);
-  else selections.add(id);
+  else if (selections.size >= maxSeats) {
+    notice = limitNotice;
+    renderOrder();
+    return;
+  } else selections.add(id);
   button.setAttribute('aria-pressed', selections.has(id));
   notice = '';
   renderOrder();

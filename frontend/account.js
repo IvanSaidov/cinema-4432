@@ -15,11 +15,14 @@ function renderAccount() {
 function changeIdentity(user) {
   const preserve = role === 'guest' && user?.role === 'customer' && session;
   identityVersion++;
+  ++historyVersion;
+  refreshOrderId = undefined;
   account = user;
   role = user?.role ?? 'guest';
   db = {orders:[]};
   if (!preserve) clearSelection();
   renderWorkspace();
+  if (account && canView('orders') && location.hash !== '#orders') loadHistory();
   byId('account-status').textContent = '';
 }
 

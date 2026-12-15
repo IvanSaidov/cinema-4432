@@ -1,6 +1,6 @@
 'use strict';
 
-// These are demo workspaces. Permissions for real requests belong to the CGI.
+// Navigation mirrors the active role. The CGI enforces permissions.
 const workspaces = {
   guest: {start: '#home', views: ['home','schedule']},
   customer: {start: '#home', views: ['home','schedule','orders','order','pay']},
@@ -63,7 +63,7 @@ function renderWorkspace() {
   const cashier = role === 'cashier';
   document.body.dataset.role = role;
   byId('customer-field').hidden = !cashier;
-  byId('customer-id').value = cashier && demoMode ? '2' : '';
+  resetBuyer();
   if (!demoMode) renderAccount();
   byId('role').value = role;
   document.querySelector('.brand').href = workspaceStart();
@@ -77,7 +77,7 @@ function renderWorkspace() {
   byId('schedule-title').textContent = cashier ? 'Выбор сеанса' : 'Афиша и сеансы';
   byId('order-title').textContent = cashier ? 'Заказ зрителя' : 'Выбранные места';
   for (const a of document.querySelectorAll('nav a')) {
-    a.hidden = !canView(a.hash.slice(1).split('/')[0]) || (!demoMode && a.hash === '#admin');
+    a.hidden = !canView(a.hash.slice(1).split('/')[0]);
   }
 }
 
@@ -96,5 +96,52 @@ function switchWorkspace() {
 }
 
 function workspaceStart() {
-  return !demoMode && role === 'admin' ? '#admin/reports' : workspaces[role].start;
+  return workspaces[role].start;
 }
+
+let selectedCustomer = null;
+let buyerVersion = 0;
+const buyerEmail = byId('customer-email');
+const buyerResult = byId('customer-result');
+const findBuyer = byId('find-customer');
+function resetBuyer() {
+  buyerEmail.value = role === 'cashier' && demoMode ? 'anna@example.org' : '';
+  buyerEmail.oninput();
+}
+buyerEmail.oninput = () => {
+  ++buyerVersion;
+  selectedCustomer = null;
+  buyerResult.className = 'muted';
+  buyerResult.textContent = role === 'cashier' ? 'Найдите зрителя перед оформлением заказа.' : '';
+  findBuyer.disabled = pending;
+  renderOrder();
+};
+byId('customer-field').onsubmit = async event => {
+  event.preventDefault();
+  if (role !== 'cashier' || pending || findBuyer.disabled) return;
+  const email = buyerEmail.value.trim();
+  const version = ++buyerVersion;
+  selectedCustomer = null;
+  renderOrder();
+  findBuyer.disabled = true;
+  buyerResult.className = 'muted';
+  buyerResult.textContent = 'Ищем зрителя…';
+  try {
+    const customer = await requestApi('find_customer', {email});
+    if (version !== buyerVersion) return;
+    requireResult(Number.isSafeInteger(customer?.id) && customer.id > 0 && customer.name &&
+      customer.email.toLowerCase() === email.toLowerCase());
+    selectedCustomer = customer;
+    buyerResult.className = 'success';
+    buyerResult.textContent = customer.name + ' · ' + customer.email;
+  } catch (e) {
+    if (version !== buyerVersion) return;
+    buyerResult.className = 'warning';
+    buyerResult.textContent = e.status ? e.message : 'Не удалось подтвердить покупателя.';
+  } finally {
+    if (version === buyerVersion) {
+      findBuyer.disabled = false;
+      renderOrder();
+    }
+  }
+};

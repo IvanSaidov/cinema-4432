@@ -24,6 +24,10 @@ async function reserve(ids) {
   click('[data-session="1"]');
   await delay();
   for (const id of ids) click('[data-seat="' + id + '"]');
+  if (role === 'cashier' && !selectedCustomer) {
+    click('#find-customer');
+    await delay();
+  }
   click('#book');
   q('#book').click();
   await delay();
@@ -54,6 +58,14 @@ async function checkDemo() {
   check(!q('.report') && !q('#catalog').hidden, 'Viewer entered admin');
   await go('#control');
   check(!q('.qr-upload') && !q('#catalog').hidden, 'Viewer entered controller');
+  click('[data-session="1"]');
+  await delay();
+  const free = all('.seat:not(:disabled)');
+  check(q('.seat.vip') && free.length > 10, 'VIP seats');
+  free.slice(0,11).forEach(n => n.click());
+  check(selections.size === 10 && q('#status').textContent.includes('10 мест') &&
+    free[10].getAttribute('aria-pressed') === 'false', 'Limit');
+  free.slice(0,10).forEach(n => n.click());
   await reserve([4,5,6]);
   check(db.orders.length === 1 && db.orders[0].total === 135000,'Multiple seats');
   check(q('time').textContent === '15:00','Countdown');
@@ -204,7 +216,27 @@ async function checkDemo() {
 async function checkCgi() {
   check(q('#role').closest('label').hidden && q('nav a[href="#admin"]').hidden, 'Demo role leaked into CGI');
   check(q('[data-day="2099-12-02"]') && q('[data-session]').textContent.includes('00:15'),'Moscow date');
-  check(role === 'customer','Server identity');
+  check(role === 'customer' && gets.includes('action=orders'),'Server identity and history');
+  await go('#orders');
+  check(page.textContent.includes('Заказов пока нет'), 'Empty history');
+  const snapshot = {id:testUUID,customer_id:1,session_id:1,status:'partially_refunded',total_amount:110000,
+    items:[5,6].map(seat_id => ({seat_id,price:55000})),
+    tickets:[{id:'T5',seat_id:5,status:'cancelled'},{id:'T6',seat_id:6,status:'used'}]};
+  historyData = [snapshot, {...snapshot,customer_id:99,id:'933434fe-55d0-41fb-8d55-597adc822fb2'}];
+  click('#page button');
+  await delay();
+  check(db.orders.length === 1 && db.orders[0].tickets[1].status === 'used' &&
+    db.orders[0].places[0].vip && !db.orders[0].places[1].vip, 'Filtered history and seat types');
+  await go(orderUrl(snapshot));
+  check(!q('.ticket-qr') && page.textContent.includes('Проход выполнен'), 'Used QR hidden');
+  const held = await orderSnapshot(testUUID, {...snapshot, tickets:[snapshot.tickets[0],
+    {...snapshot.tickets[1],status:'issued',refund_pending:true}]});
+  page.replaceChildren();
+  orderPage(held);
+  check(!q('.ticket-qr') && page.textContent.includes('Возврат обрабатывается'), 'Pending refund hidden');
+  historyData = [];
+  await go('#orders');
+  await go('#schedule');
   await reserve([4,5,6]);
   check(posts.length === 1 && posts[0] === 'action=reserve&session_id=1&seat_ids=4,5,6','POST');
   check(!db.orders.length && q('[data-seat="4"]').disabled && selections.size === 2,'Conflict');
@@ -228,6 +260,16 @@ async function checkCgi() {
   click('#page .lookup button');
   await delay();
   check(gets.includes('action=order&order_id=' + testUUID) && all('.ticket-qr').length === 1,'Restore order');
+  replay = true;
+  const repeated = db.orders[0];
+  repeated.status = 'reserved';
+  repeated.tickets = [];
+  repeated.attempt = attemptId();
+  const priorReads = gets.length;
+  await updateOrder(repeated,'pay');
+  check(gets.slice(priorReads).includes('action=order&order_id=' + testUUID) &&
+    repeated.status === 'partially_refunded' && all('.ticket-qr').length === 1,'Payment replay re-reads order');
+  replay = false;
   await go('#control');
   check(!q('#page [name=session_id]'),'Customer cannot enter control');
 
@@ -293,9 +335,15 @@ async function checkCgi() {
   click('#account-close');
   await signIn('controller');
   await control('T6','разрешён');
+  check(page.textContent.includes('Премьера · Зал А · Ряд 1, место 6'), 'Controller info');
+  admission = {session_id:2};
+  await control('T6','не подтверждён');
+  admission = {};
   check(posts.at(-1) === 'action=validate_ticket&ticket_id=T6&session_id=1','Ticket params');
   await signOut();
   await signIn('admin');
+  await adminChecks();
+  await go('#admin/reports');
   q('[name=from]').value = '2026-12-01';
   q('[name=to]').value = '2026-12-31';
   q('[name=hall_id]').value = '7';
@@ -303,17 +351,121 @@ async function checkCgi() {
   await delay();
   check(gets.includes('action=reports&date_from=2026-12-01&date_to=2026-12-31&hall_id=7') &&
     q('.metrics').textContent.includes('50'), 'Server report');
+  reportSummary = {session_count:0,capacity:0,sold_seats:0,reserved_seats:0,
+    sales_amount:0,refund_amount:100000,net_revenue:-100000,occupancy_percent:0};
+  click('.filters .primary');
+  await delay();
+  check(all('.metrics h2')[6].textContent === rubles(-100000) && all('.metrics h2')[7].textContent.includes('0'), 'Refund outside sales period');
+  reportSummary.net_revenue = 0;
+  click('.filters .primary');
+  await delay();
+  check(q('.report .warning'), 'Inconsistent server totals');
   await signOut();
   await signIn('cashier');
-  q('#customer-id').value = '2';
+  q('#customer-email').value = 'missing@example.org';
+  click('#find-customer');
+  await delay();
+  check(!selectedCustomer && q('#customer-result').textContent.includes('не найден'), 'Missing buyer');
+  q('#customer-email').value = 'anna@example.org';
   click('[data-day="2099-12-02"]');
+  click('#find-customer');
+  await delay();
+  check(selectedCustomer?.id === 2, 'Cashier lookup');
+  q('#customer-email').value = 'other@example.org';
+  q('#customer-email').dispatchEvent(new Event('input'));
+  check(!selectedCustomer, 'Changed email resets selection');
+  q('#customer-email').value = 'anna@example.org';
   await reserve([5,6]);
   check(posts.at(-1) === 'action=reserve&session_id=1&seat_ids=5,6&customer_id=2','Cashier request');
   failedApply = true;
+  maintenance = true;
   await pay();
-  check(q('.compensation') && !q('aside button') && !q('.ticket-qr'), 'Unapplied payment');
+  const suspended = posts.at(-1);
+  check(q('aside .warning').textContent.includes('профилактика') && !q('.ticket-qr'), 'Maintenance');
+  maintenance = false;
+  click('aside .primary');
+  await delay();
+  check(posts.at(-1) === suspended, 'Maintenance retry ID');
+  check(q('.compensation') && !q('aside .primary') && !q('.ticket-qr'), 'Unapplied payment');
+  const attempt = new URLSearchParams(posts.at(-1)).get('attempt_id');
+  click('.compensate-box button');
+  click('#agree');
+  await delay();
+  check(posts.at(-1) === 'action=compensate_payment&order_id=' + testUUID + '&attempt_id=' + attempt &&
+    page.textContent.includes('Компенсация выполнена'), 'Cashier compensation');
+  let release;
+  holdHistory = new Promise(resolve => { release = resolve; });
+  historyData = [snapshot];
+  await go('#orders');
+  await signOut();
+  release();
+  await delay();
+  check(!db.orders.length && !q('.order-link'), 'Late response after logout');
+  await signIn('customer');
+  check(db.orders.length === 1 && db.orders[0].tickets[1].status === 'used','History restored after login');
   await signOut();
   check(!JSON.stringify([localStorage,sessionStorage]).includes('fake-password'), 'Password saved');
+}
+
+async function adminChecks() {
+  check(!q('nav [href="#admin"]').hidden && gets.includes('action=halls'), 'Admin access');
+  const action = () => new URLSearchParams(posts.at(-1));
+  async function submit(name) {
+    click('#page form .primary');
+    await delay();
+    check(action().get('action') === name, name);
+  }
+  async function remove(name) {
+    click('#page article:last-child .actions button:last-child');
+    click('#agree');
+    await delay();
+    check(action().get('action') === name, name);
+  }
+  await go('#admin/films');
+  click('#page .primary');
+  q('[name=title]').value = 'Фильм';
+  q('[name=genre]').value = 'Драма';
+  await submit('save_film');
+  check(!action().has('id'), 'Create omits id');
+  click('#page article .actions button');
+  await submit('save_film');
+  check(action().get('id') === '1', 'Edit uses id');
+  rejectAdmin = 'OBJECT_IN_USE';
+  await remove('delete_film');
+  check(q('#page .warning') && db.films.length === 1, 'No optimistic deletion');
+  rejectAdmin = null;
+  await go('#admin/shows');
+  click('#page .primary');
+  q('[name=time]').value = '2099-12-01T20:45';
+  await submit('create_session');
+  check(action().get('starts_at') === '2099-12-01T20:45:00+03:00' && action().get('base_price') === '450.00','MSK / rubles');
+  click('#page article .actions button');
+  rejectAdmin = 'SESSION_OVERLAP';
+  await submit('move_session');
+  check(q('#page .warning').textContent.includes('зал') && !action().has('film_id') && !action().has('hall_id'), 'Move conflict');
+  rejectAdmin = null;
+  await submit('move_session');
+  await remove('delete_session');
+  await go('#admin/halls');
+  click('#page .primary');
+  q('#page [name=name]').value = 'Малый';
+  await submit('save_hall');
+  check(!action().has('id'), 'New hall');
+  await remove('delete_hall');
+  await go('#admin/halls/7');
+  check(q('[data-place="4"].vip') && gets.includes('action=hall_seats&hall_id=7'), 'VIP in editor');
+  q('[name=seat_type]').value = 'vip';
+  await submit('add_seat');
+  check(action().get('hall_id') === '7' && action().get('seat_type') === 'vip','Seat creation');
+  click('[data-place="4"]');
+  q('[name=seat_type]').value = 'standard';
+  await submit('update_seat');
+  check(action().get('seat_id') === '4' && !action().has('hall_id'), 'Seat change');
+  click('[data-place="4"]');
+  click('.seat-editor .danger');
+  click('#agree');
+  await delay();
+  check(posts.at(-1) === 'action=delete_seat&seat_id=4', 'Seat deletion');
 }
 
 async function signOut() {

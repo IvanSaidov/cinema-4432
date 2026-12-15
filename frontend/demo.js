@@ -36,13 +36,23 @@ function demoSeats(show) {
       }
     }
   }
-  return Array.from({length: room.rows * room.columns}, (_, i) => ({
-    id: i + 1, row_number: Math.floor(i / room.columns) + 1, seat_number: i % room.columns + 1,
-    status: show.id === 3 ? 'sold' : states.get(String(i + 1)) || 'available',
+  return roomSeats(room).map(seat => ({...seat,
+    status: show.id === 3 ? 'sold' : states.get(String(seat.id)) || 'available',
+  }));
+}
+
+function roomSeats(room) {
+  return room.seats ??= Array.from({length:room.rows * room.columns}, (_, i) => ({
+    id:i+1, hall_id:room.id, row_number:Math.floor(i / room.columns)+1, seat_number:i % room.columns+1,
+    seat_type:Math.floor(i / room.columns) === 2 && [3,4,5,6].includes(i % room.columns+1) ? 'vip' : 'standard',
   }));
 }
 
 function demoRequest(action, fields) {
+  if (action === 'find_customer') {
+    if (fields.email.toLowerCase() !== 'anna@example.org') throw Object.assign(new Error(messages.CUSTOMER_NOT_FOUND), {status:404});
+    return {id:2, name:'Анна Волкова', email:'anna@example.org'};
+  }
   if (action === 'movies') return structuredClone(db.films);
   if (action === 'sessions') return db.shows.map(show => {
     const seats = demoSeats(show);
@@ -55,6 +65,7 @@ function demoRequest(action, fields) {
   if (action === 'seats') return seats;
   if (action !== 'reserve') throw new Error('Неизвестная операция.');
   const ids = fields.seat_ids.split(',').map(Number);
+  if (ids.length > maxSeats) throw Object.assign(new Error(limitNotice), {status:400});
   if (Date.parse(show.starts_at) <= Date.now() || !ids.length || new Set(ids).size !== ids.length ||
       ids.some(id => !seats.some(s => s.id === id && s.status === 'available'))) {
     throw Object.assign(new Error('Места недоступны.'), {status: 409});
@@ -62,7 +73,7 @@ function demoRequest(action, fields) {
   const price = Math.round(Number(show.base_price) * 100);
   return {id: 'D' + (++db.sequence), status: 'reserved', session_id: show.id, items: ids.map(seat_id => ({seat_id, price})),
     total_amount: ids.length * price,
-    expires_at: new Date(Date.now() + reserveMs).toISOString()};
+    expires_at: new Date(Math.min(Date.now() + reserveMs, Date.parse(show.starts_at))).toISOString()};
 }
 
 
@@ -70,6 +81,11 @@ let nextDemoPayment = 'succeeded';
 function demoCheckout(action, fields) {
   function reject(code) {
     throw Object.assign(new Error(messages[code]), {code, status: 409});
+  }
+  if (action === 'compensate_payment') {
+    const order = db.orders.find(o => o.id === fields.order_id && o.compensationKey === fields.attempt_id);
+    if (!order?.unapplied) reject('PAYMENT_NOT_FOUND');
+    return {order_id:order.id, status:'succeeded', ticket_id:null, amount:order.total};
   }
   if (action === 'pay' || action === 'cancel') {
     const order = db.orders.find(o => o.id === fields.order_id);
@@ -101,6 +117,6 @@ function demoCheckout(action, fields) {
   if (action !== 'refund') reject('INVALID_PARAMETER');
   if (Date.parse(order.show.starts_at) <= Date.now()) reject('SESSION_ALREADY_STARTED');
   const last = order.tickets.every(t => t === ticket || t.status === 'cancelled');
-  return {ticket_id: ticket.code, order_id: order.id, amount: ticket.place.price, refunded_at: new Date().toISOString(),
+  return {status:'succeeded', ticket_id: ticket.code, order_id: order.id, amount: ticket.place.price, refunded_at: new Date().toISOString(),
     ticket_status: 'cancelled', order_status: last ? 'refunded' : 'partially_refunded'};
 }

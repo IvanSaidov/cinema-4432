@@ -77,8 +77,13 @@ byId('book').onclick = async () => {
   if (pending || !places.length || !session) return;
   if (role === 'guest') return openLogin();
   if (!['customer','cashier'].includes(role)) return;
-  const customer = byId('customer-id');
-  if (role === 'cashier' && !customer.reportValidity()) return;
+  if (places.length > maxSeats) { notice = limitNotice; renderOrder(); return; }
+  if (role === 'cashier' && (!selectedCustomer ||
+      buyerEmail.value.trim().toLowerCase() !== selectedCustomer.email.toLowerCase())) {
+    buyerEmail.oninput();
+    buyerEmail.focus();
+    return;
+  }
   const sentAt = Date.now();
   if (Date.parse(session.starts_at) <= sentAt) {
     notice = 'Сеанс уже начался. Выберите другой.';
@@ -88,7 +93,7 @@ byId('book').onclick = async () => {
   }
   const identity = identityVersion;
   pending = true;
-  customer.disabled = true;
+  buyerEmail.disabled = findBuyer.disabled = true;
   byId('role').disabled = true;
   notice = '';
   renderSchedule();
@@ -97,12 +102,13 @@ byId('book').onclick = async () => {
   let created;
   try {
     const fields = {session_id: session.id, seat_ids: places.map(place => place.id).join(',')};
-    if (role === 'cashier') fields.customer_id = customer.valueAsNumber;
+    if (role === 'cashier') fields.customer_id = selectedCustomer.id;
     const data = await requestApi('reserve', fields, 'POST');
     if (identity !== identityVersion) return;
     created = readReservation(data, session, places);
     created.channel = role;
     if (role === 'cashier') created.customerId = fields.customer_id;
+    ++historyVersion;
     db.orders = [created, ...db.orders.filter(item => item.id !== created.id)];
     saveState();
     clearSelection();
@@ -110,7 +116,8 @@ byId('book').onclick = async () => {
     if (error.status === 409 && (!error.code || error.code === 'SEAT_UNAVAILABLE')) notice = 'Часть мест уже недоступна. Проверьте выбор на обновлённой схеме.';
     else if (error.status === 404 && !error.code) {
       notice = 'Стенд пока не поддерживает бронирование. В демоверсии можно проверить весь заказ.';
-    } else if (error.status >= 400 && error.status < 500) notice = 'Не удалось создать заказ. ' + error.message;
+    } else if (error.code === 'MAINTENANCE_MODE') notice = error.message;
+    else if (error.status >= 400 && error.status < 500) notice = 'Не удалось создать заказ. ' + error.message;
     else {
       notice = 'Статус заказа неизвестен. Уточните его на стенде перед повторным бронированием.';
       selections.clear();
@@ -118,14 +125,14 @@ byId('book').onclick = async () => {
     if (session) await loadHall(session);
   } finally {
     pending = false;
-    customer.disabled = false;
+    buyerEmail.disabled = findBuyer.disabled = false;
     byId('role').disabled = false;
     renderSchedule();
     renderHall();
     renderOrder();
   }
   if (created) {
-    if (role === 'cashier' && !demoMode) customer.value = '';
+    if (role === 'cashier') resetBuyer();
     location.hash = orderUrl(created);
   }
 };
@@ -160,8 +167,8 @@ function route() {
     return;
   }
   if (view === 'control') controllerPage();
-  else if (view === 'admin') adminPage(demoMode ? key : 'reports');
-  else if (view === 'orders') orderList();
+  else if (view === 'admin') adminPage(key);
+  else if (view === 'orders') demoMode ? orderList() : loadHistory(true);
   else {
     const order = visibleOrders().find(o => encodeURIComponent(o.id) === key);
     if (!demoMode && (!order || key === refreshOrderId) && validOrderId(key)) retrieveOrder(key);

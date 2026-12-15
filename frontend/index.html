@@ -77,6 +77,7 @@
           <div class="screen">Экран</div>
           <div id="map" class="map" role="group" aria-label="Места в зале"></div>
           <div class="legend">
+            <span><i class="swatch vip" aria-hidden="true"></i>VIP · та же цена</span>
             <span><i class="swatch" aria-hidden="true"></i>Свободно</span>
             <span><i class="swatch selected" aria-hidden="true"></i>Выбрано</span>
             <span><i class="swatch held" aria-hidden="true"></i>В резерве</span>
@@ -85,15 +86,17 @@
         </div>
       </section>
       <section class="panel" aria-labelledby="order-title">
-        <h2 id="order-title">Выбранные места</h2>
+        <div class="split"><h2 id="order-title">Выбранные места</h2><span class="badge" id="seat-count" hidden></span></div>
         <p class="muted" id="order-info">Сначала выберите сеанс.</p>
         <ul id="items" aria-label="Места в заказе"></ul>
         <div class="total"><span>Итого</span><strong id="total">0 ₽</strong></div>
-        <label id="customer-field" hidden>ID зрителя
-          <input id="customer-id" type="number" min="1" step="1" max="2147483647" required placeholder="Введите ID покупателя">
-        </label>
+        <form id="customer-field" class="lookup" hidden>
+          <label>Почта зрителя<input id="customer-email" name="email" type="email" maxlength="254" required autocomplete="off" placeholder="name@example.com"></label>
+          <button type="submit" id="find-customer">Найти</button>
+          <p id="customer-result" role="status"></p>
+        </form>
         <button class="primary" id="book" type="button" disabled>Забронировать</button>
-        <p class="muted status">Резерв на 15 минут. Время сеансов указано по Москве.</p>
+        <p class="muted status">До 10 мест в заказе. Резерв до 15 минут, но не дольше чем до начала сеанса. Время сеансов указано по Москве.</p>
         <p class="status" id="status" role="status"></p>
       </section>
     </div>

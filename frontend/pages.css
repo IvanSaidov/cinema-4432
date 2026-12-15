@@ -137,10 +137,51 @@ body[data-role="cashier"] .booking { margin-top: 16px; }
 #account-button { padding: 8px 14px; }
 #account-status:not(:empty) { margin-bottom: 20px; }
 #account-name { font-size: .88rem; overflow-wrap: anywhere; max-width: 240px; }
-#customer-field { display: block; margin-bottom: 14px; }
 .partially_refunded { background: #313048; color: #d7d1ff; }
 .compensation { background: #4a222b; color: #ffcbcd; }
 #account-close { font-size: 1.4rem; line-height: 1; }
 #password-hint { display: block; margin-top: 6px; font-size: .86rem; line-height: 1.4; }
 #account-password[aria-invalid="true"] { border-color: #ff819a; }
 .filters select { min-height: 46px; }
+
+/* Keep the VIP stripe visible in every state, including selected and sold. */
+.seat.vip, .swatch.vip { box-shadow: inset 0 3px #ffd17a; }
+.seat.vip:not(.occupied):not(.held):not([aria-pressed=true]), .swatch.vip {
+  background: #373044;
+  color: #ffe4ab;
+  border-color: #7d6749;
+}
+#seat-count { font-variant-numeric: tabular-nums; }
+#customer-field { margin: 16px 0; padding-top: 16px; border-top: 1px solid #343646; }
+#customer-result { grid-column: 1 / -1; overflow-wrap: anywhere; font-size: .9rem; }
+#customer-field button { min-height: 43px; padding-inline: 16px; }
+#page .room-plan button { padding: 0; min-height: 36px; }
+.room-plan { width: 100%; padding: 4px; }
+.seat-stats { color: #ffe4ab; font-weight: 650; }
+.panel .seat-help { margin-top: 24px; font-size: .88rem; }
+.danger { color: #ffacbb; }
+.compensate-box { border-top: 1px solid #373948; padding-top: 12px; }
+.compensate-box summary { cursor: pointer; color: #ffce90; font-size: .9rem; }
+.compensate-box form { margin-top: 15px; }
+.attempt-key { overflow-wrap: anywhere; user-select: all; }
+.key-note { color: var(--muted); font-size: .88rem; }
+.admission:not(:empty) { padding: 16px; border-radius: 12px; }
+.admission p { margin-top: 5px; }
+.admission.accepted { background: #16352c; }
+.admission.denied { background: #401e2a; }
+.order-link, .columns > *, .heading h1, .ticket, .filters { min-width: 0; overflow-wrap: anywhere; }
+.metrics article:nth-child(7) { background: #17352f; border-color: #37665a; }
+.metrics h2 { font-variant-numeric: tabular-nums; }
+@media (max-width: 550px) {
+  #customer-field, .lookup { grid-template-columns: minmax(0,1fr); }
+  .lookup .primary { width: 100%; }
+  .heading h1 { font-size: 1.65rem; }
+}
+
+.booking > *, .films > *, #page, .lookup, .seat-editor { min-width: 0; }
+@media (max-width: 650px) {
+  .booking > .panel, .columns > .panel { padding: 16px; }
+  .map .row { min-width: calc(var(--seat-columns, 8) * 32px + 18px); }
+  .map .seat { min-height: 36px; }
+  .map { padding-bottom: 5px; }
+}

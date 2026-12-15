@@ -4,7 +4,6 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
 import assert from 'node:assert/strict';
 
 const browser = process.env.BROWSER_PATH || (process.platform === 'win32'
@@ -25,11 +24,26 @@ try {
     }
     await writeFile(index,html.replace('</head>', '<script defer src="checks.js"></script></head>')
       .replace('<head>', '<head><script src="fixture.js"></script><script>legacy = ' + (mode === 'legacy') + ';</script>'));
-    const {stdout} = await promisify(execFile)(browser, [
-      '--headless','--no-first-run','--disable-gpu','--user-data-dir=' + join(root,mode),
+    const args = [
+      '--headless','--no-first-run','--disable-gpu','--disable-extensions','--run-all-compositor-stages-before-draw','--user-data-dir=' + join(root,mode),
       '--window-size=' + (mode === 'demo' ? '390,844' : '1366,900'),
       '--virtual-time-budget=18000','--dump-dom',pathToFileURL(index).href,
-    ], {windowsHide:true, timeout:45000, maxBuffer:4000000});
+    ];
+    // Some Windows builds keep the headless process open after dumping the complete DOM.
+    const stdout = await new Promise((resolve, reject) => {
+      const child = execFile(browser, args, {windowsHide:true, timeout:45000, maxBuffer:4000000},
+        (error, output) => error ? reject(error) : resolve(output));
+      if (process.platform !== 'win32') return;
+      let html = '';
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', chunk => {
+        html += chunk;
+        if (html.trimEnd().endsWith('</html>')) {
+          resolve(html);
+          child.kill();
+        }
+      });
+    });
     const result = stdout.match(/data-outcome="([^"]+)"/)?.[1];
     assert.equal(result,'PASS', mode + ' ' + (result || stdout.slice(-900)));
     console.log('PASS', mode);
